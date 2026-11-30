@@ -1,3 +1,5 @@
+import { parseSearchFields, type SearchFieldConfig } from './utils/searchFields'
+
 export { config }
 
 type ServerConfig = {
@@ -8,6 +10,8 @@ type RuntimeConfig = {
   servers: string[]
   serverConfig: Record<string, ServerConfig>
   defaultServer: string
+  /** Front-page search filters; see utils/searchFields.ts */
+  searchFields?: SearchFieldConfig[]
 }
 
 const runtimeConfig = (globalThis as { __SIMDB_RUNTIME_CONFIG__?: RuntimeConfig }).__SIMDB_RUNTIME_CONFIG__
@@ -31,13 +35,15 @@ if (typeof runtimeConfig.defaultServer !== 'string' || runtimeConfig.defaultServ
 const servers = runtimeConfig.servers
 const serverConfig = runtimeConfig.serverConfig
 const defaultServer = runtimeConfig.defaultServer
+// Throws an error for an invalid list; undefined uses the built-in fields.
+const searchFields = parseSearchFields(runtimeConfig.searchFields)
 
 const config: Readonly<{ [key: string]: any }> = {
   api_version: '1.3',
   servers,
   serverConfig,
   defaultServer,
-  searchFields: ['alias', 'code.name', 'global_quantities.ip.value', 'global_quantities.b0.value', 'heating_current_drive.power_additional.value', 'description'],
+  searchFields,
   searchOutputFields: [
     'code.name',
     'status',

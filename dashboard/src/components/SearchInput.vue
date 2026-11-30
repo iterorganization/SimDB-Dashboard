@@ -2,6 +2,7 @@
 import { ref, onMounted } from 'vue'
 import { config } from '../config'
 import { truncateSummary } from '../utils/utils'
+import type { SearchField, SearchFieldType } from '../utils/searchFields'
 
 type SearchEntry = {
   name: string
@@ -10,19 +11,24 @@ type SearchEntry = {
   comparator: string
   hover: boolean
   items: string[]
+  // Only set for the configured fields (config.searchFields)
+  type?: SearchFieldType
+  suggestions?: boolean
 }
 
 const servers = config.servers
 
 const searchFields = ref<SearchEntry[]>(
-  config.searchFields.map((el: any) => {
+  (config.searchFields as SearchField[]).map((field) => {
     return {
-      name: el,
-      display: el.includes('alias') ? 'alias/uuid': el.includes('name') ? 'code name': el.includes('description') ? 'description' : el.includes('power_additional') ? 'power_additional' : el.includes('global_quantities.ip') ? 'ip': el.includes('global_quantities.b0') ? 'b0' :el.toLabel(),
+      name: field.key,
+      display: field.label,
       value: null,
       comparator: 'eq',
       hover: false,
-      items: []
+      items: [],
+      type: field.type,
+      suggestions: field.suggestions
     }
   })
 )
@@ -82,17 +88,9 @@ const helpText = function (item: string) {
   return help[item]
 }
 
-const quantitiesName = function (item: string) {
-  const name: { [key: string]: string } = {
-    'alias/uuid': 'Simulation Alias/UUID',
-    'uuid': 'Simulation UUID',
-    'code name': 'code.name',
-    'description': 'description',
-    'power_additional': 'heating_current_drive.power_additional',
-    'ip': 'global_quantities.ip',
-    'b0': 'global_quantities.b0',
-  }
-  return name[item]
+// Tooltip of a configured field: the metadata key it searches on
+const fieldTooltip = function (item: SearchEntry) {
+  return item.name === 'alias' ? 'Simulation alias or UUID' : item.name
 }
 
 const shouldShow = servers.length > 1
@@ -126,8 +124,10 @@ function setField(name: string, comp: string, value: string) {
     return;
   }
   let found = false;
+  // A uuid in the URL fills the alias/uuid field (when configured)
+  const target = name === 'uuid' ? 'alias' : name;
   for (let i = 0; i < searchFields.value.length; i++) {
-    if ((searchFields.value[i].name === name && !searchFields.value[i].value) || name === 'uuid') {
+    if (searchFields.value[i].name === target && (!searchFields.value[i].value || name === 'uuid')) {
       searchFields.value[i].comparator = comp;
       searchFields.value[i].value = value;
       found = true;
@@ -169,29 +169,22 @@ function clearSearch() {
 function setItems() {
   status.value.show = false
   const url = config.rootAPI(decodeURIComponent(selectedServer.value))
-  for (let i = 0; i < searchFields.value.length; i++) {
-    let name = searchFields.value[i].name
-    if (name === 'description' || name === 'heating_current_drive.power_additional.value' || name === 'global_quantities.ip.value' || name === 'global_quantities.b0.value') {
+  for (const field of searchFields.value) {
+    const name = field.name
+    if (!field.suggestions) {
       itemsFor.value[name] = []
+      continue
     }
-    else{
-
-      if (name == 'alias'){
+    // Suggestions are optional: a key unknown to this server just gives none
+    fetch(url + '/metadata/' + name)
+      .then((response) => (response.ok ? response.json() : []))
+      .then((data) => {
+        itemsFor.value[name] = Array.isArray(data) ? data : []
+      })
+      .catch((error) => {
+        console.warn('No suggestions for ' + name + ':', error)
         itemsFor.value[name] = []
-      }
-      else{
-        fetch(url + '/metadata/' + name)
-        .then((response) => response.json())
-        .then((data) => {
-          itemsFor.value[name] = data
-        })
-        .catch(function (error) {
-          status.value.show = true
-          status.value.text = error
-          status.value.type = 'error'
-        })
-    }
-  }
+      })
   }
   fetch(url + '/metadata')
     .then((response) => response.json())
@@ -338,7 +331,7 @@ function displayError(message: string) {
               {{ item.display }}
             </p>
           </template>
-          <span>{{ quantitiesName(item.display) }}</span>
+          <span>{{ fieldTooltip(item) }}</span>
         </v-tooltip>
       </v-col>
       <v-col cols="2" class="p-0" style="padding-right: 0">
@@ -346,7 +339,7 @@ function displayError(message: string) {
           dense
           filled
           hide-details
-          :items="item.display === 'alias/uuid' || item.display === 'code name' ? string_comparators : comparators"
+          :items="item.type === 'number' ? comparators : string_comparators"
           v-model="item.comparator"
           @mouseover="item.hover = true"
           @mouseleave="item.hover = false"
