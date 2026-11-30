@@ -305,7 +305,7 @@ function fetchData(username: string, password: string) {
   // search with uuid=in:X when X could be part of a UUID (hex digits/dashes).
   let uuid_params: URLSearchParams | null = null
   const alias = new_params.get('alias')
-  if (alias?.startsWith('in:') && /^[0-9a-f-]{4,}$/i.test(alias.slice(3))) {
+  if (alias?.startsWith('in:') && /^[0-9a-f-]+$/i.test(alias.slice(3))) {
     uuid_params = new URLSearchParams(new_params)
     uuid_params.delete('alias')
     uuid_params.append('uuid', alias)
