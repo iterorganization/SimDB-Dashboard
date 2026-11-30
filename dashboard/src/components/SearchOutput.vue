@@ -287,17 +287,48 @@ function fetchData(username: string, password: string) {
   if (has_value === true){
     new_params.append("time","")
   }
-  const query = new_params.toString()
   if (selectedServer.value === null) {
     return
   }
   const url = config.rootAPI(decodeURIComponent(selectedServer.value))
   status.value.show = false
-  fetch(url + '/simulations?' + query, args)
-    .then((response) => {
+
+  const search = (p: URLSearchParams) =>
+    fetch(url + '/simulations?' + p.toString(), args).then((response) => {
+      if (!response.ok) {
+        throw new Error(`${response.status} ${response.statusText}`)
+      }
       return response.json()
     })
-    .then((data: any) => {
+
+  // The server ANDs constraints, so "alias or UUID contains X" needs a second
+  // search with uuid=in:X when X could be part of a UUID (hex digits/dashes).
+  let uuid_params: URLSearchParams | null = null
+  const alias = new_params.get('alias')
+  if (alias?.startsWith('in:') && /^[0-9a-f-]+$/i.test(alias.slice(3))) {
+    uuid_params = new URLSearchParams(new_params)
+    uuid_params.delete('alias')
+    uuid_params.append('uuid', alias)
+  }
+  // Some SimDB servers fail on uuid=in:<full UUID>; eq gives the same result.
+  for (const p of [new_params, uuid_params]) {
+    const v = p?.get('uuid')
+    if (p && v?.startsWith('in:') && /^[0-9a-f]{32}$/i.test(v.slice(3).replace(/-/g, ''))) {
+      p.set('uuid', 'eq:' + v.slice(3))
+    }
+  }
+
+  Promise.all([
+    search(new_params),
+    // Extra search: if it fails, show the alias results only
+    uuid_params ? search(uuid_params).catch(() => null) : null
+  ])
+    .then(([data, alt]: any[]) => {
+      if (alt) {
+        const seen = new Set(data.results.map((r: any) => r.uuid.hex))
+        data.results.push(...alt.results.filter((r: any) => !seen.has(r.uuid.hex)))
+        data.count = data.results.length
+      }
       items.value = data.results.map((el: any) => {
         // Adding a version of the metadata so that the table can dynamically read
         el.metadata.forEach((m: any) => {
