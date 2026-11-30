@@ -2,7 +2,14 @@
 import { ref, onMounted } from 'vue'
 import { config } from '../config'
 import { truncateSummary } from '../utils/utils'
-import type { SearchField, SearchFieldType } from '../utils/searchFields'
+import {
+  defaultComparator,
+  metadataKeyTypes,
+  resolveFieldType,
+  wantsSuggestions,
+  type SearchField,
+  type SearchFieldType
+} from '../utils/searchFields'
 
 type SearchEntry = {
   name: string
@@ -11,24 +18,36 @@ type SearchEntry = {
   comparator: string
   hover: boolean
   items: string[]
-  // Only set for the configured fields (config.searchFields)
+  // Configured fields: config type, else server type, else text.
+  // "+" filters: server type, unset when unknown or mixed.
   type?: SearchFieldType
   suggestions?: boolean
+  // Configured fields only: the settings from config.searchFields
+  configuredType?: SearchFieldType
+  configuredSuggestions?: boolean
+  // Configured fields only: comparator is still the type's default (not set
+  // from the URL or by the user), so it follows the type once it is known
+  autoComparator?: boolean
 }
 
 const servers = config.servers
 
 const searchFields = ref<SearchEntry[]>(
   (config.searchFields as SearchField[]).map((field) => {
+    // Until the server types are loaded (see applyFieldTypes)
+    const type = resolveFieldType(field.type, undefined)
     return {
       name: field.key,
       display: field.label,
       value: null,
-      comparator: 'eq',
+      comparator: defaultComparator(type),
       hover: false,
       items: [],
-      type: field.type,
-      suggestions: field.suggestions
+      type,
+      suggestions: wantsSuggestions(field.key, field.suggestions, type),
+      configuredType: field.type,
+      configuredSuggestions: field.suggestions,
+      autoComparator: true
     }
   })
 )
@@ -59,6 +78,8 @@ const isLoading = ref<boolean>(true)
 const items = ref<{ value: string, text: string }[]>([])
 const itemsFor = ref<{ [key: string]: string[] }>({})
 const wildSearch = ref<SearchEntry[]>([])
+// Search type of each metadata key, from the server's /metadata
+let keyTypes = new Map<string, SearchFieldType>()
 const selectedServer = ref<string>(config.defaultServer)
 const errorMessage = ref('')
 const showError = ref(false)
@@ -129,6 +150,7 @@ function setField(name: string, comp: string, value: string) {
   for (let i = 0; i < searchFields.value.length; i++) {
     if (searchFields.value[i].name === target && (!searchFields.value[i].value || name === 'uuid')) {
       searchFields.value[i].comparator = comp;
+      searchFields.value[i].autoComparator = false;
       searchFields.value[i].value = value;
       found = true;
       break;
@@ -158,17 +180,51 @@ function deleteSearch(index: number) {
 function clearSearch() {
   for (let i = 0; i < searchFields.value.length; i++) {
     searchFields.value[i].value = null
-    searchFields.value[i].comparator = 'eq'
+    searchFields.value[i].comparator = defaultComparator(searchFields.value[i].type)
+    searchFields.value[i].autoComparator = true
   }
   for (let i = 0; i < wildSearch.value.length; i++) {
     wildSearch.value[i].value = null
-    wildSearch.value[i].comparator = 'eq'
+    wildSearch.value[i].comparator = defaultComparator(wildSearch.value[i].type)
+  }
+}
+
+// A key was picked in a "+" filter: use its type and default comparator
+function keyPicked(item: SearchEntry) {
+  item.type = item.name ? keyTypes.get(item.name) : undefined
+  item.comparator = defaultComparator(item.type)
+}
+
+// Resolve the type of each configured field once the server types are known:
+// configured type, else server type, else text
+function applyFieldTypes() {
+  for (const field of searchFields.value) {
+    const server = keyTypes.get(field.name)
+    if (field.configuredType && server && field.configuredType !== server) {
+      console.warn(
+        `searchFields: "${field.name}" is configured as ${field.configuredType}, the server reports ${server}`
+      )
+    }
+    const type = resolveFieldType(field.configuredType, server)
+    field.type = type
+    if (field.autoComparator) {
+      field.comparator = defaultComparator(type)
+    }
+    field.suggestions = wantsSuggestions(field.name, field.configuredSuggestions, type)
   }
 }
 
 function setItems() {
   status.value.show = false
   const url = config.rootAPI(decodeURIComponent(selectedServer.value))
+  // The field types (and so the suggestions) depend on /metadata
+  loadMetadataKeys(url).finally(() => {
+    applyFieldTypes()
+    loadSuggestions(url)
+  })
+}
+
+function loadSuggestions(url: string) {
   for (const field of searchFields.value) {
     const name = field.name
     if (!field.suggestions) {
@@ -186,12 +242,22 @@ function setItems() {
         itemsFor.value[name] = []
       })
   }
-  fetch(url + '/metadata')
+}
+
+// Metadata keys for the "+" filters, and the type of each key
+function loadMetadataKeys(url: string): Promise<void> {
+  keyTypes = new Map()
+  return fetch(url + '/metadata')
     .then((response) => response.json())
     .then((data) => {
-      items.value = data.map((el: any) => {
-        return { value: el.name, text: el.name }
-      })
+      // A key with values of several types is listed once per type
+      const names: string[] = Array.from(new Set(data.map((el: any) => el.name)))
+      items.value = names.map((name) => ({ value: name, text: name }))
+      keyTypes = metadataKeyTypes(data)
+      // "+" filters from the URL keep their comparator, but get their type
+      for (const item of wildSearch.value) {
+        item.type = keyTypes.get(item.name)
+      }
       isLoading.value = false
     })
     .catch(function (error) {
@@ -235,7 +301,10 @@ function getQuery() {
 
       if(name === 'alias'){
         if (isValidUUID(value.toString())){
-          args.push('uuid' + '=' + comp + value)
+          // A full UUID: eq/ne give the same result as in/ni, and some SimDB
+          // servers fail on uuid=in:<full UUID>
+          const uuidComp = comp === 'in:' ? 'eq:' : comp === 'ni:' ? 'ne:' : comp
+          args.push('uuid' + '=' + uuidComp + value)
         }
         else{
           args.push(name + '=' + comp + value)
@@ -341,6 +410,7 @@ function displayError(message: string) {
           hide-details
           :items="item.type === 'number' ? comparators : string_comparators"
           v-model="item.comparator"
+          @update:model-value="item.autoComparator = false"
           @mouseover="item.hover = true"
           @mouseleave="item.hover = false"
           item-title="title"
@@ -385,6 +455,7 @@ function displayError(message: string) {
           no-data-text="No metadata available with given input"
           :loading="isLoading"
           @change="changed"
+          @update:model-value="keyPicked(item)"
           hide-details
           style="white-space: nowrap;"
         >
@@ -399,7 +470,7 @@ function displayError(message: string) {
           @mouseleave="item.hover = false"
           item-title="title"
           item-value="value"
-          :items="comparators"
+          :items="item.type === 'text' ? string_comparators : comparators"
           v-model="item.comparator"
           style="font-size: 0.7em"
         >
