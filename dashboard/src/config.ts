@@ -33,7 +33,7 @@ const serverConfig = runtimeConfig.serverConfig
 const defaultServer = runtimeConfig.defaultServer
 
 const config: Readonly<{ [key: string]: any }> = {
-  api_version: '1.3',
+  api_version: '1.2',
   servers,
   serverConfig,
   defaultServer,
@@ -64,5 +64,9 @@ const config: Readonly<{ [key: string]: any }> = {
   },
   rootAPI: function (server: string) {
     return server + '/v' + config.api_version
+  },
+  // /simulation/<id>/data exists since API v1.3
+  dataAPI: function (server: string) {
+    return server + '/v1.3'
   }
 }
