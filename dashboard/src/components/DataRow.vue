@@ -240,17 +240,43 @@ function serverQuery(): string {
   return props.server ? '?server=' + encodeURIComponent(props.server) : ''
 }
 
-// replaces / replaced_by refer to another simulation: by alias or by UUID
-// (string or {_type: 'uuid.UUID', hex})
+// replaces / replaced_by refer to another simulation, by alias or by UUID
+// (string or {_type: 'uuid.UUID', hex}). It may not exist on this server.
 const SIMULATION_REFS = ['replaces', 'replaced_by']
 
-function simulationLink(): string | null {
-  if (!SIMULATION_REFS.includes(props.meta_name)) return null
-  const value = isUUID() ? getHex(props.value) : typeof props.value === 'string' ? props.value.trim() : ''
-  if (!value) return null
-  const hex = value.replace(/-/g, '')
-  const path = /^[0-9a-f]{32}$/i.test(hex) ? '/uuid/' + hex.toLowerCase() : '/alias/' + encodeURIComponent(value)
-  return '/' + config.prefix + path + serverQuery()
+type SimulationRef = { state: 'checking' | 'found' | 'missing'; text: string; href?: string }
+const simulationRef = ref<SimulationRef | null>(null)
+
+function isSimulationRef(): boolean {
+  return SIMULATION_REFS.includes(props.meta_name) && refId() !== ''
+}
+
+function refId(): string {
+  if (isUUID()) return getHex(props.value)
+  return typeof props.value === 'string' ? props.value.trim() : ''
+}
+
+// Look the simulation up: link it by alias (UUID if it has none) only if it exists
+async function resolveSimulationRef() {
+  const id = refId()
+  simulationRef.value = { state: 'checking', text: id }
+  if (!props.server) return
+  try {
+    const url = config.rootAPI(decodeURIComponent(props.server)) + '/simulation/' + encodeURIComponent(id)
+    const resp = await fetch(url)
+    if (id !== refId()) return // value changed meanwhile
+    if (!resp.ok) {
+      simulationRef.value = { state: 'missing', text: id }
+      return
+    }
+    const data = await resp.json()
+    const alias: string | null = data?.alias || null
+    const hex: string = getHex(data?.uuid) || id.replace(/-/g, '')
+    const path = alias ? '/alias/' + encodeURIComponent(alias) : '/uuid/' + hex
+    simulationRef.value = { state: 'found', text: alias ?? hex, href: '/' + config.prefix + path + serverQuery() }
+  } catch {
+    simulationRef.value = { state: 'missing', text: id }
+  }
 }
 
 function handleRemove() {
@@ -262,6 +288,8 @@ watch(
   () => {
     fetchedValue.value = null
     if (isArray()) fetchData()
+    simulationRef.value = null
+    if (isSimulationRef()) resolveSimulationRef()
   },
   { immediate: true }
 )
@@ -285,10 +313,14 @@ watch(
           <!-- only render text for range values; numpy arrays are shown via the plot below -->
           <span v-if="isRangeValue()" style="white-space: pre-wrap">{{ processValue(value) }}</span>
         </template>
-        <template v-else-if="simulationLink()">
-          <a :href="simulationLink()!" :title="'Open simulation ' + (isUUID() ? getHex(value) : value)">{{
-            isUUID() ? getHex(value) : value
+        <template v-else-if="isSimulationRef() && simulationRef">
+          <a v-if="simulationRef.state === 'found'" :href="simulationRef.href" :title="'Open simulation ' + simulationRef.text">{{
+            simulationRef.text
           }}</a>
+          <span v-else-if="simulationRef.state === 'missing'" title="This simulation is not available on this server">
+            {{ simulationRef.text }} <span class="text-medium-emphasis">(not available)</span>
+          </span>
+          <span v-else>{{ simulationRef.text }}</span>
         </template>
         <template v-else-if="isUUID()">
           <a :href="'/' + config.prefix + '/uuid/' + getHex(value) + serverQuery()" :title="getHex(value)">{{ getHex(value) }}</a>
