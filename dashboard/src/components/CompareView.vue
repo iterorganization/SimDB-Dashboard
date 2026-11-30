@@ -197,13 +197,14 @@ function setItems(username: string, password: string) {
           <thead>
             <tr>
               <th class="pl-1">UUID</th>
-              <th class="pl-2" v-for="id in uuids" v-bind:key="id">
+              <!-- Vuetify sets user-select: none on <th>; allow copying UUID/alias -->
+              <th class="pl-2" style="user-select: text" v-for="id in uuids" v-bind:key="id">
                 <a :href="'../uuid/' + id" > {{ id }} </a>
               </th>
             </tr>
             <tr>
               <th class="pl-1">Alias</th>
-              <th class="pl-2" v-for="id in uuids" v-bind:key="id">{{ getAlias(id) }}</th>
+              <th class="pl-2" style="user-select: text" v-for="id in uuids" v-bind:key="id">{{ getAlias(id) }}</th>
             </tr>
           </thead>
           <tbody>
