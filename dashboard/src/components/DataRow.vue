@@ -235,6 +235,24 @@ function getHex(value: number | string | NumpyValue | UUIDValue | RangeValue | u
   return (value && typeof value === 'object' && 'hex' in value) ? value.hex : '';
 }
 
+// Keep the current server in links to other simulations
+function serverQuery(): string {
+  return props.server ? '?server=' + encodeURIComponent(props.server) : ''
+}
+
+// replaces / replaced_by refer to another simulation: by alias or by UUID
+// (string or {_type: 'uuid.UUID', hex})
+const SIMULATION_REFS = ['replaces', 'replaced_by']
+
+function simulationLink(): string | null {
+  if (!SIMULATION_REFS.includes(props.meta_name)) return null
+  const value = isUUID() ? getHex(props.value) : typeof props.value === 'string' ? props.value.trim() : ''
+  if (!value) return null
+  const hex = value.replace(/-/g, '')
+  const path = /^[0-9a-f]{32}$/i.test(hex) ? '/uuid/' + hex.toLowerCase() : '/alias/' + encodeURIComponent(value)
+  return '/' + config.prefix + path + serverQuery()
+}
+
 function handleRemove() {
   emit('remove', props.index)
 }
@@ -267,8 +285,13 @@ watch(
           <!-- only render text for range values; numpy arrays are shown via the plot below -->
           <span v-if="isRangeValue()" style="white-space: pre-wrap">{{ processValue(value) }}</span>
         </template>
+        <template v-else-if="simulationLink()">
+          <a :href="simulationLink()!" :title="'Open simulation ' + (isUUID() ? getHex(value) : value)">{{
+            isUUID() ? getHex(value) : value
+          }}</a>
+        </template>
         <template v-else-if="isUUID()">
-          <a :href="'/' + config.prefix + '/uuid/' + getHex(value)" :title="getHex(value)">{{ getHex(value) }}</a>
+          <a :href="'/' + config.prefix + '/uuid/' + getHex(value) + serverQuery()" :title="getHex(value)">{{ getHex(value) }}</a>
         </template>
         <template v-else-if="isShortString()">
           <a :href="'/' + config.prefix + '/?__server=' + server + '&' + meta_name + '=eq:' + value">{{
