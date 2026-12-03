@@ -122,8 +122,19 @@ function resetRows() {
   displayItems.value = [...configuredFields]
 }
 
-// Every metadata key of the simulation, for "Show all metadata"
-const allFields = computed(() => items.value.map((el: Data) => el.element))
+// Every metadata key of the simulation, for "Show all metadata": the summary
+// fields it has first (configured order), then the other keys A-Z
+const allFields = computed(() => {
+  const keys = items.value.map((el: Data) => el.element)
+  const lower = (k: string) => k.toLowerCase()
+  const summary = configuredFields
+    .map((f) => keys.find((k) => lower(k) === lower(f)))
+    .filter((k): k is string => k !== undefined)
+  const rest = keys
+    .filter((k) => !summary.includes(k))
+    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+  return [...summary, ...rest]
+})
 
 // Add this computed property to extract unique metadata elements excluding displayed items
 const metadataElements = computed(() => {
