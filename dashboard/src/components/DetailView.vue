@@ -5,9 +5,10 @@ import DataRow from './DataRow.vue'
 import AuthDialog from './AuthDialog.vue'
 import RowAdder from './RowAdder.vue'
 
-const _showAllFields =
-  typeof config.displayFields === 'string' && new String(config.displayFields).toLowerCase() === 'all'
-const _displayFields = _showAllFields ? [] : [...config.displayFields]
+// displayFields 'all' starts with "Show all metadata" on; switching it off shows the built-in list
+const _showAllFields = config.displayFields === 'all'
+const configuredFields: string[] = _showAllFields ? config.defaultDisplayFields : config.displayFields
+const sections: string[] = config.displaySections
 
 type UUID = { hex: string }
 
@@ -15,7 +16,7 @@ const selectedServer = ref('')
 const dialog = ref(false)
 const displayHeaders = ref(config.displayHeaders)
 const showAllFields = ref(_showAllFields)
-const displayItems = ref(_displayFields)
+const displayItems = ref<string[]>([...configuredFields])
 const uuid = ref<UUID | undefined>()
 const alias = ref<string | undefined>()
 const items = ref<Data[]>([])
@@ -97,7 +98,7 @@ function getValue(name: string) {
     return uploadInfo.value + ', ' + new Date(uploadDate.value).toUTCString()
   } else {
     let found: any = items.value
-      ? items.value.find((el: any) => el.element.toLowerCase() === name)
+      ? items.value.find((el: any) => el.element.toLowerCase() === name.toLowerCase())
       : false
     return found ? found.value : null
   }
@@ -113,15 +114,27 @@ function removeRow() {
   displayItems.value.pop()
 }
 
-function removeSelectedRow(index: number) {
-  if (index >= 0 && index < displayItems.value.length) {
-    displayItems.value.splice(index, 1)
-  }
+function removeItem(name: string) {
+  displayItems.value = displayItems.value.filter((el: string) => el !== name)
 }
 
 function resetRows() {
-  displayItems.value = showAllFields.value ? [] : [...config.displayFields]
+  displayItems.value = [...configuredFields]
 }
+
+// Every metadata key of the simulation, for "Show all metadata": the summary
+// fields it has first (configured order), then the other keys A-Z
+const allFields = computed(() => {
+  const keys = items.value.map((el: Data) => el.element)
+  const lower = (k: string) => k.toLowerCase()
+  const summary = configuredFields
+    .map((f) => keys.find((k) => lower(k) === lower(f)))
+    .filter((k): k is string => k !== undefined)
+  const rest = keys
+    .filter((k) => !summary.includes(k))
+    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+  return [...summary, ...rest]
+})
 
 // Add this computed property to extract unique metadata elements excluding displayed items
 const metadataElements = computed(() => {
@@ -171,9 +184,6 @@ function setItems(username: string, password: string) {
       parents.value = data.parents
       children.value = data.children
       uploadDate.value = data.datetime
-      if (showAllFields.value) {
-        displayItems.value = data.metadata.map((el: any) => el.element)
-      }
     })
     .catch(function (error) {
       status.value.show = true
@@ -303,7 +313,18 @@ function sortOutputs(key: string) {
     </v-row>
     <v-row>
       <v-col>
-        <span class="text-h7">Metadata</span>
+        <div class="d-flex align-center">
+          <span class="text-h7">Metadata</span>
+          <v-spacer></v-spacer>
+          <v-switch
+            v-model="showAllFields"
+            label="Show all metadata"
+            color="primary"
+            density="compact"
+            hide-details
+            class="flex-grow-0"
+          ></v-switch>
+        </div>
         <v-table>
           <thead>
             <tr>
@@ -313,17 +334,17 @@ function sortOutputs(key: string) {
           </thead>
           <tbody>
             <DataRow
-              v-for="(name, index) in displayItems"
-              :key="index"
-              :name="name === 'code.name' ? 'code name': name === 'description' ? 'description' : name === 'ids_properties.creation_date' ? 'creation date' : name === 'uploaded_by' ? 'uploaded by' : name"
+              v-for="(name, index) in showAllFields ? allFields : displayItems"
+              :key="name"
+              :name="name"
               :value="getValue(name)"
               :index="index"
               :data="items"
               :server="selectedServer"
               :meta_name="name"
               :simId="uuid?.hex"
-              :showRemoveButton="true"
-              @remove="removeSelectedRow"
+              :showRemoveButton="!showAllFields"
+              @remove="removeItem(name)"
             >
             </DataRow>
           </tbody>
@@ -340,7 +361,7 @@ function sortOutputs(key: string) {
         </v-table>
       </v-col>
     </v-row>
-    <v-row>
+    <v-row v-if="sections.includes('inputs')">
       <v-col>
         <div class="d-flex align-center justify-space-between">
           <span
@@ -379,7 +400,7 @@ function sortOutputs(key: string) {
         </v-table>
       </v-col>
     </v-row>
-    <v-row>
+    <v-row v-if="sections.includes('outputs')">
       <v-col>
         <div class="d-flex align-center justify-space-between">
           <span
@@ -419,7 +440,7 @@ function sortOutputs(key: string) {
       </v-col>
     </v-row>
     
-    <v-row>
+    <v-row v-if="sections.includes('related')">
       <v-col>
         <div class="d-flex align-center justify-space-between">
           <span

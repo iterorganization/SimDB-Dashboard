@@ -7,5 +7,10 @@ window.__SIMDB_RUNTIME_CONFIG__ = {
   defaultServer: 'SIMDB_SERVER_URL',
   serverConfig: {
     'SIMDB_SERVER_URL': { requiresAuth: false }
-  }
+  },
+  // Optional: metadata keys shown by default on a simulation page, or 'all'.
+  // Omit to use the built-in list (src/config.ts).
+  // displayFields: ['description', 'global_quantities.ip.value', 'global_quantities.b0.value'],
+  // Optional: sections shown below the metadata on a simulation page (default: all three).
+  // displaySections: ['inputs', 'outputs', 'related'],
 }
