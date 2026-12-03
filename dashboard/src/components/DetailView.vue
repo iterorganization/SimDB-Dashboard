@@ -5,9 +5,10 @@ import DataRow from './DataRow.vue'
 import AuthDialog from './AuthDialog.vue'
 import RowAdder from './RowAdder.vue'
 
-const _showAllFields =
-  typeof config.displayFields === 'string' && new String(config.displayFields).toLowerCase() === 'all'
-const _displayFields = _showAllFields ? [] : [...config.displayFields]
+// displayFields 'all' starts with "Show all metadata" on; switching it off shows the built-in list
+const _showAllFields = config.displayFields === 'all'
+const configuredFields: string[] = _showAllFields ? config.defaultDisplayFields : config.displayFields
+const sections: string[] = config.displaySections
 
 type UUID = { hex: string }
 
@@ -15,7 +16,7 @@ const selectedServer = ref('')
 const dialog = ref(false)
 const displayHeaders = ref(config.displayHeaders)
 const showAllFields = ref(_showAllFields)
-const displayItems = ref(_displayFields)
+const displayItems = ref<string[]>([...configuredFields])
 const uuid = ref<UUID | undefined>()
 const alias = ref<string | undefined>()
 const items = ref<Data[]>([])
@@ -118,8 +119,11 @@ function removeItem(name: string) {
 }
 
 function resetRows() {
-  displayItems.value = showAllFields.value ? [] : [...config.displayFields]
+  displayItems.value = [...configuredFields]
 }
+
+// Every metadata key of the simulation, for "Show all metadata"
+const allFields = computed(() => items.value.map((el: Data) => el.element))
 
 // Add this computed property to extract unique metadata elements excluding displayed items
 const metadataElements = computed(() => {
@@ -169,9 +173,6 @@ function setItems(username: string, password: string) {
       parents.value = data.parents
       children.value = data.children
       uploadDate.value = data.datetime
-      if (showAllFields.value) {
-        displayItems.value = data.metadata.map((el: any) => el.element)
-      }
     })
     .catch(function (error) {
       status.value.show = true
@@ -301,7 +302,18 @@ function sortOutputs(key: string) {
     </v-row>
     <v-row>
       <v-col>
-        <span class="text-h7">Metadata</span>
+        <div class="d-flex align-center">
+          <span class="text-h7">Metadata</span>
+          <v-spacer></v-spacer>
+          <v-switch
+            v-model="showAllFields"
+            label="Show all metadata"
+            color="primary"
+            density="compact"
+            hide-details
+            class="flex-grow-0"
+          ></v-switch>
+        </div>
         <v-table>
           <thead>
             <tr>
@@ -311,7 +323,7 @@ function sortOutputs(key: string) {
           </thead>
           <tbody>
             <DataRow
-              v-for="(name, index) in displayItems"
+              v-for="(name, index) in showAllFields ? allFields : displayItems"
               :key="name"
               :name="name"
               :value="getValue(name)"
@@ -320,7 +332,7 @@ function sortOutputs(key: string) {
               :server="selectedServer"
               :meta_name="name"
               :simId="uuid?.hex"
-              :showRemoveButton="true"
+              :showRemoveButton="!showAllFields"
               @remove="removeItem(name)"
             >
             </DataRow>
@@ -338,7 +350,7 @@ function sortOutputs(key: string) {
         </v-table>
       </v-col>
     </v-row>
-    <v-row>
+    <v-row v-if="sections.includes('inputs')">
       <v-col>
         <div class="d-flex align-center justify-space-between">
           <span
@@ -377,7 +389,7 @@ function sortOutputs(key: string) {
         </v-table>
       </v-col>
     </v-row>
-    <v-row>
+    <v-row v-if="sections.includes('outputs')">
       <v-col>
         <div class="d-flex align-center justify-space-between">
           <span
@@ -417,7 +429,7 @@ function sortOutputs(key: string) {
       </v-col>
     </v-row>
     
-    <v-row>
+    <v-row v-if="sections.includes('related')">
       <v-col>
         <div class="d-flex align-center justify-space-between">
           <span

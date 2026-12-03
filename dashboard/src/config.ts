@@ -10,7 +10,12 @@ type RuntimeConfig = {
   defaultServer: string
   /** Metadata keys shown by default on a simulation page, or 'all' */
   displayFields?: string[] | 'all'
+  /** Sections shown below the metadata on a simulation page */
+  displaySections?: DisplaySection[]
 }
+
+export type DisplaySection = 'inputs' | 'outputs' | 'related'
+const SECTIONS: DisplaySection[] = ['inputs', 'outputs', 'related']
 
 const runtimeConfig = (globalThis as { __SIMDB_RUNTIME_CONFIG__?: RuntimeConfig }).__SIMDB_RUNTIME_CONFIG__
 
@@ -37,6 +42,13 @@ if (
   !(Array.isArray(fields) && fields.every((f) => typeof f === 'string'))
 ) {
   throw new Error('Invalid runtime configuration: "displayFields" must be a list of metadata keys or \'all\'.')
+}
+
+const sections = runtimeConfig.displaySections
+if (sections !== undefined && !(Array.isArray(sections) && sections.every((s) => SECTIONS.includes(s)))) {
+  throw new Error(
+    'Invalid runtime configuration: "displaySections" must be a list of ' + SECTIONS.map((s) => `'${s}'`).join(', ') + '.'
+  )
 }
 
 const servers = runtimeConfig.servers
@@ -88,6 +100,9 @@ const config: Readonly<{ [key: string]: any }> = {
     { label: 'Upload Info', value: 'upload_info' },
   ],
   displayFields: fields ?? defaultDisplayFields,
+  // List used when "Show all metadata" is switched off and displayFields is 'all'
+  defaultDisplayFields,
+  displaySections: sections ?? SECTIONS,
   prefix: 'dashboard',
   searchOutputColumns: ['alias/UUID', 'status', 'Upload Date'],
   rootURL: function (server: string) {
