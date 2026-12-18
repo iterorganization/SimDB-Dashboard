@@ -65,6 +65,8 @@ function getMetadataDdVersion(): string {
 async function fetchData() {
   if (!props.simId || !props.server) return
 
+  const server = decodeURIComponent(props.server)
+
   // abort any in-flight request before starting a new one
   if (currentAbortController) currentAbortController.abort()
   currentAbortController = new AbortController()
@@ -75,16 +77,22 @@ async function fetchData() {
   fetchedValue.value = null
   try {
     const ddVersion = encodeURIComponent(getMetadataDdVersion())
-    const url = `${props.server}/v${config.api_version}/simulation/${props.simId}/data?path=${encodeURIComponent(toDataPath(props.meta_name))}&dd_version=${ddVersion}`
+    const url = `${config.dataAPI(server)}/simulation/${props.simId}/data?path=${encodeURIComponent(toDataPath(props.meta_name))}&dd_version=${ddVersion}`
     const resp = await fetch(url, { signal })
     if (!resp.ok) {
       // Prefer the server's own error message, e.g. {"error": "..."}
-      let detail = resp.statusText
+      let error: string | undefined
       try {
-        const body = await resp.json()
-        if (body?.error) detail = String(body.error)
-      } catch { /* non-JSON body: keep statusText */ }
-      throw new Error(`HTTP ${resp.status}: ${detail}`)
+        error = (await resp.json())?.error
+      } catch { /* non-JSON body */ }
+      // the server has no /data endpoint
+      if (resp.status === 404 && !error) {
+        fetchedValue.value = isNumpyMetadataArray()
+          ? { field: { name: props.meta_name, units: '', data: props.value }, coordinates: [] }
+          : null
+        return
+      }
+      throw new Error(`HTTP ${resp.status}: ${error ?? resp.statusText}`)
     }
     fetchedValue.value = await resp.json()
   } catch (err: any) {
