@@ -85,7 +85,8 @@ async function fetchData() {
       try {
         error = (await resp.json())?.error
       } catch { /* non-JSON body */ }
-      // the server has no /data endpoint
+      // 404 without an error body: the server has no /data endpoint -> not an error, fall back
+      // 404 with an error body (e.g. "has no IMAS output files") -> thrown below and shown as an error
       if (resp.status === 404 && !error) {
         fetchedValue.value = isNumpyMetadataArray()
           ? { field: { name: props.meta_name, units: '', data: props.value }, coordinates: [] }
@@ -159,7 +160,11 @@ function processValue(value: any) {
     return 'No data available.'
   }
   
+  // lists as plain text
+  if (Array.isArray(value)) return value.join(', ')
+
   if (value && typeof value === 'object' && 'min' in value && 'max' in value) {
+    if (value.min === value.max) return `${value.min}`
     return `Range: [${value.min}, ${value.max}]`
   }
   
@@ -193,6 +198,11 @@ function isRangeValue(): boolean {
     'min' in props.value &&
     'max' in props.value
   )
+}
+
+/** Range with min == max: one value, nothing to plot */
+function isSingleValueRange(): boolean {
+  return isRangeValue() && (props.value as RangeValue).min === (props.value as RangeValue).max
 }
 
 function isXML() {
@@ -251,7 +261,8 @@ watch(
   [() => props.value, () => props.simId, () => props.server, () => props.meta_name],
   () => {
     fetchedValue.value = null
-    if (isArray()) fetchData()
+    fetchError.value = null
+    if (isArray() && !isSingleValueRange()) fetchData()
   },
   { immediate: true }
 )
