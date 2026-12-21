@@ -298,13 +298,9 @@ function fetchData(username: string, password: string) {
   const url = config.rootAPI(decodeURIComponent(selectedServer.value))
   status.value.show = false
 
+  // fetchJson throws on HTTP errors and returns the parsed JSON
   const search = (p: URLSearchParams) =>
-    fetchJson(url + '/simulations?' + p.toString(), args).then((response) => {
-      if (!response.ok) {
-        throw new Error(`${response.status} ${response.statusText}`)
-      }
-      return response.json()
-    })
+    fetchJson(url + '/simulations?' + p.toString(), args)
 
   // The server ANDs constraints, so "alias or UUID contains X" needs a second
   // search with uuid=in:X when X could be part of a UUID (hex digits/dashes).
