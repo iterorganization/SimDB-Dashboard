@@ -42,6 +42,7 @@ const comparators = [
   {value:'agt',title:"Any greater than"},
   {value:'age',title:"Any greater than or equal to"},
   {value:'exist',title:"Exists (any value)"},
+  {value:'not_exist',title:"Does not exist"},
 ]
 
 const string_comparators = [
@@ -50,7 +51,11 @@ const string_comparators = [
   {value:'in',title:"Contains"},
   {value:'ni',title:"Does not contain"},
   {value:'exist',title:"Exists (any value)"},
+  {value:'not_exist',title:"Does not exist"},
 ]
+
+// Comparators that take no value: the query is sent as NAME=<comparator>:
+const noValueComparators = ['exist', 'not_exist']
 
 const isLoading = ref<boolean>(true)
 const items = ref<{ value: string, text: string }[]>([])
@@ -82,6 +87,7 @@ const helpText = function (item: string) {
     agt:'Any greater than',
     age:'Any greater than or equal to',
     exist:'Has this metadata key, whatever its value',
+    not_exist:'Does not have this metadata key',
   }
   return help[item]
 }
@@ -126,7 +132,7 @@ onMounted(() => {
 })
 
 function setField(name: string, comp: string, value: string) {
-  if (!value && comp !== 'exist') {
+  if (!value && !noValueComparators.includes(comp)) {
     return;
   }
   let found = false;
@@ -236,8 +242,8 @@ function getQuery() {
     const name = searchFields.value[i].name
     const comp = searchFields.value[i].comparator + ':'
     const value = searchFields.value[i].value
-    if (comp === 'exist:') {
-      args.push(name + '=exist:')
+    if (noValueComparators.includes(searchFields.value[i].comparator)) {
+      args.push(name + '=' + comp)
       continue
     }
     if (value !== null) {
@@ -266,8 +272,8 @@ function getQuery() {
     const name = wildSearch.value[i].name
     const comp = wildSearch.value[i].comparator + ':'
     const value = wildSearch.value[i].value
-    if (name && comp === 'exist:') {
-      args.push(name + '=exist:')
+    if (name && noValueComparators.includes(wildSearch.value[i].comparator)) {
+      args.push(name + '=' + comp)
       continue
     }
     if (name && value) {
@@ -310,9 +316,9 @@ function changed() {
   }
 }
 
-// "exist" takes no value: clear the value box
+// "exist" / "not_exist" take no value: clear the value box
 function onComparator(item: SearchEntry) {
-  if (item.comparator === 'exist') item.value = null
+  if (noValueComparators.includes(item.comparator)) item.value = null
 }
 
 function displayError(message: string) {
@@ -390,8 +396,8 @@ function displayError(message: string) {
           dense
           filled
           hide-details
-          :disabled="item.comparator === 'exist'"
-          :loading="!itemsFor[item.name] && item.comparator !== 'exist'"
+          :disabled="noValueComparators.includes(item.comparator)"
+          :loading="!itemsFor[item.name] && !noValueComparators.includes(item.comparator)"
         ></v-combobox>
       </v-col>
     </v-row>
@@ -448,7 +454,7 @@ function displayError(message: string) {
           dense
           filled
           hide-details
-          :disabled="item.comparator === 'exist'"
+          :disabled="noValueComparators.includes(item.comparator)"
         ></v-combobox>
       </v-col>
       <v-col cols="1">
