@@ -2,6 +2,14 @@
 import { ref, onMounted } from 'vue'
 import { config } from '../config'
 import { fetchJson, truncateSummary } from '../utils/utils'
+import {
+  defaultComparator,
+  metadataKeyTypes,
+  resolveFieldType,
+  wantsSuggestions,
+  type SearchField,
+  type SearchFieldType
+} from '../utils/searchFields'
 
 type SearchEntry = {
   name: string
@@ -10,23 +18,45 @@ type SearchEntry = {
   comparator: string
   hover: boolean
   items: string[]
+  // Configured fields: config type, else server type, else text.
+  // "+" filters: server type, unset when unknown or mixed.
+  type?: SearchFieldType
+  suggestions?: boolean
+  // Configured fields only: the settings from config.searchFields
+  configuredType?: SearchFieldType
+  configuredSuggestions?: boolean
+  // Configured fields only: comparator is still the type's default (not set
+  // from the URL or by the user), so it follows the type once it is known
+  autoComparator?: boolean
 }
 
 const servers = config.servers
 const serverItems = servers.map((s: string) => ({ title: config.serverLabel(s), value: s }))
 
-const searchFields = ref<SearchEntry[]>(
-  config.searchFields.map((el: any) => {
+// Form fields of a server (serverConfig[server].searchFields, else searchFields)
+function makeSearchEntries(server: string): SearchEntry[] {
+  return (config.searchFieldsFor(server) as SearchField[]).map((field) => {
+    // Until the server types are loaded (see applyFieldTypes)
+    const type = resolveFieldType(field.type, undefined)
     return {
-      name: el,
-      display: el.includes('alias') ? 'alias/uuid': el.includes('name') ? 'code name': el.includes('description') ? 'description' : el.includes('power_additional') ? 'power_additional' : el.includes('global_quantities.ip') ? 'ip': el.includes('global_quantities.b0') ? 'b0' :el.toLabel(),
+      name: field.key,
+      display: field.label,
       value: null,
-      comparator: 'eq',
+      comparator: defaultComparator(type),
       hover: false,
-      items: []
+      items: [],
+      type,
+      suggestions: wantsSuggestions(field.key, field.suggestions, type),
+      configuredType: field.type,
+      configuredSuggestions: field.suggestions,
+      autoComparator: true
     }
   })
-)
+}
+
+const searchFields = ref<SearchEntry[]>(makeSearchEntries(config.defaultServer))
+// Server whose field list searchFields shows
+let fieldsServer = config.defaultServer
 
 const comparators = [
   {value:'eq',title:"Equal to"},
@@ -41,6 +71,7 @@ const comparators = [
   {value:'alt',title:"Any less than"},
   {value:'agt',title:"Any greater than"},
   {value:'age',title:"Any greater than or equal to"},
+  {value:'exist',title:"Exists (any value)"},
 ]
 
 const string_comparators = [
@@ -48,12 +79,15 @@ const string_comparators = [
   {value:'ne',title:"Not equal to"},
   {value:'in',title:"Contains"},
   {value:'ni',title:"Does not contain"},
+  {value:'exist',title:"Exists (any value)"},
 ]
 
 const isLoading = ref<boolean>(true)
 const items = ref<{ value: string, text: string }[]>([])
 const itemsFor = ref<{ [key: string]: string[] }>({})
 const wildSearch = ref<SearchEntry[]>([])
+// Search type of each metadata key, from the server's /metadata
+let keyTypes = new Map<string, SearchFieldType>()
 const selectedServer = ref<string>(config.defaultServer)
 const errorMessage = ref('')
 const showError = ref(false)
@@ -79,21 +113,14 @@ const helpText = function (item: string) {
     alt:'Any less than',
     agt:'Any greater than',
     age:'Any greater than or equal to',
+    exist:'Has this metadata key, whatever its value',
   }
   return help[item]
 }
 
-const quantitiesName = function (item: string) {
-  const name: { [key: string]: string } = {
-    'alias/uuid': 'Simulation Alias/UUID',
-    'uuid': 'Simulation UUID',
-    'code name': 'code.name',
-    'description': 'description',
-    'power_additional': 'heating_current_drive.power_additional',
-    'ip': 'global_quantities.ip',
-    'b0': 'global_quantities.b0',
-  }
-  return name[item]
+// Tooltip of a configured field: the metadata key it searches on
+const fieldTooltip = function (item: SearchEntry) {
+  return item.name === 'alias' ? 'Simulation alias or UUID' : item.name
 }
 
 const shouldShow = servers.length > 1
@@ -123,13 +150,16 @@ onMounted(() => {
 })
 
 function setField(name: string, comp: string, value: string) {
-  if (!value) {
+  if (!value && comp !== 'exist') {
     return;
   }
   let found = false;
+  // A uuid in the URL fills the alias/uuid field (when configured)
+  const target = name === 'uuid' ? 'alias' : name;
   for (let i = 0; i < searchFields.value.length; i++) {
-    if ((searchFields.value[i].name === name && !searchFields.value[i].value) || name === 'uuid') {
+    if (searchFields.value[i].name === target && (!searchFields.value[i].value || name === 'uuid')) {
       searchFields.value[i].comparator = comp;
+      searchFields.value[i].autoComparator = false;
       searchFields.value[i].value = value;
       found = true;
       break;
@@ -159,45 +189,122 @@ function deleteSearch(index: number) {
 function clearSearch() {
   for (let i = 0; i < searchFields.value.length; i++) {
     searchFields.value[i].value = null
-    searchFields.value[i].comparator = 'eq'
+    searchFields.value[i].comparator = defaultComparator(searchFields.value[i].type)
+    searchFields.value[i].autoComparator = true
   }
   for (let i = 0; i < wildSearch.value.length; i++) {
     wildSearch.value[i].value = null
-    wildSearch.value[i].comparator = 'eq'
+    wildSearch.value[i].comparator = defaultComparator(wildSearch.value[i].type)
   }
+}
+
+// A key was picked in a "+" filter: use its type and default comparator
+function keyPicked(item: SearchEntry) {
+  item.type = item.name ? keyTypes.get(item.name) : undefined
+  item.comparator = defaultComparator(item.type)
+  loadFilterSuggestions(item)
+}
+
+// "+" filter: suggestions as for configured fields (text keys, not alias/description)
+function loadFilterSuggestions(item: SearchEntry) {
+  const name = item.name
+  if (!name || name in itemsFor.value) return
+  if (!wantsSuggestions(name, undefined, item.type ?? 'text')) {
+    itemsFor.value[name] = []
+    return
+  }
+  loadKeySuggestions(serverAPI(), name)
+}
+
+function serverAPI(): string {
+  return config.rootAPI(decodeURIComponent(selectedServer.value))
+}
+
+// Resolve the type of each configured field once the server types are known:
+// configured type, else server type, else text
+function applyFieldTypes() {
+  for (const field of searchFields.value) {
+    const server = keyTypes.get(field.name)
+    if (field.configuredType && server && field.configuredType !== server) {
+      console.warn(
+        `searchFields: "${field.name}" is configured as ${field.configuredType}, the server reports ${server}`
+      )
+    }
+    const type = resolveFieldType(field.configuredType, server)
+    field.type = type
+    if (field.autoComparator) {
+      field.comparator = defaultComparator(type)
+    }
+    field.suggestions = wantsSuggestions(field.name, field.configuredSuggestions, type)
+  }
+}
+
+// Another server can have its own field list: switch to it, keeping what was
+// typed in fields that both lists have
+function useServerFields(server: string) {
+  if (server === fieldsServer) return
+  fieldsServer = server
+  const previous = new Map(searchFields.value.map((entry) => [entry.name, entry]))
+  searchFields.value = makeSearchEntries(server).map((entry) => {
+    const old = previous.get(entry.name)
+    if (!old) return entry
+    return { ...entry, value: old.value, comparator: old.comparator, autoComparator: old.autoComparator }
+  })
 }
 
 function setItems() {
   status.value.show = false
-  const url = config.rootAPI(decodeURIComponent(selectedServer.value))
-  for (let i = 0; i < searchFields.value.length; i++) {
-    let name = searchFields.value[i].name
-    if (name === 'description' || name === 'heating_current_drive.power_additional.value' || name === 'global_quantities.ip.value' || name === 'global_quantities.b0.value') {
-      itemsFor.value[name] = []
-    }
-    else{
+  useServerFields(selectedServer.value)
+  // Suggestions are per server
+  itemsFor.value = {}
+  const url = serverAPI()
+  // The field types (and so the suggestions) depend on /metadata
+  loadMetadataKeys(url).finally(() => {
+    applyFieldTypes()
+    loadSuggestions(url)
+    for (const item of wildSearch.value) loadFilterSuggestions(item)
+  })
+}
 
-      if (name == 'alias'){
-        itemsFor.value[name] = []
-      }
-      else{
-        fetchJson(url + '/metadata/' + name)
-        .then((data) => {
-          itemsFor.value[name] = data
-        })
-        .catch(function (error) {
-          status.value.show = true
-          status.value.text = error.message
-          status.value.type = 'error'
-        })
+function loadSuggestions(url: string) {
+  for (const field of searchFields.value) {
+    if (field.suggestions) {
+      loadKeySuggestions(url, field.name)
+    } else {
+      itemsFor.value[field.name] = []
     }
   }
-  }
-  fetchJson(url + '/metadata')
+}
+
+// Existing values of a key, from /metadata/<key>. Suggestions are optional:
+// a key unknown to this server just gives none.
+function loadKeySuggestions(url: string, name: string) {
+  fetch(url + '/metadata/' + name)
+    .then((response) => (response.ok ? response.json() : []))
     .then((data) => {
-      items.value = data.map((el: any) => {
-        return { value: el.name, text: el.name }
-      })
+      // Ignore answers from a server that is no longer selected
+      if (url === serverAPI()) itemsFor.value[name] = Array.isArray(data) ? data : []
+    })
+    .catch((error) => {
+      console.warn('No suggestions for ' + name + ':', error)
+      if (url === serverAPI()) itemsFor.value[name] = []
+    })
+}
+
+// Metadata keys for the "+" filters, and the type of each key
+function loadMetadataKeys(url: string): Promise<void> {
+  keyTypes = new Map()
+  // fetchJson throws on HTTP errors, so the server's message is shown
+  return fetchJson(url + '/metadata')
+    .then((data) => {
+      // A key with values of several types is listed once per type
+      const names: string[] = Array.from(new Set(data.map((el: any) => el.name)))
+      items.value = names.map((name) => ({ value: name, text: name }))
+      keyTypes = metadataKeyTypes(data)
+      // "+" filters from the URL keep their comparator, but get their type
+      for (const item of wildSearch.value) {
+        item.type = keyTypes.get(item.name)
+      }
       isLoading.value = false
     })
     .catch(function (error) {
@@ -233,6 +340,10 @@ function getQuery() {
     const name = searchFields.value[i].name
     const comp = searchFields.value[i].comparator + ':'
     const value = searchFields.value[i].value
+    if (comp === 'exist:') {
+      args.push(name + '=exist:')
+      continue
+    }
     if (value !== null) {
       if (value.toString().indexOf(':') >= 0){
         displayError('Invalid search character ":" in ' + value)
@@ -241,7 +352,10 @@ function getQuery() {
 
       if(name === 'alias'){
         if (isValidUUID(value.toString())){
-          args.push('uuid' + '=' + comp + value)
+          // A full UUID: eq/ne give the same result as in/ni, and some SimDB
+          // servers fail on uuid=in:<full UUID>
+          const uuidComp = comp === 'in:' ? 'eq:' : comp === 'ni:' ? 'ne:' : comp
+          args.push('uuid' + '=' + uuidComp + value)
         }
         else{
           args.push(name + '=' + comp + value)
@@ -259,6 +373,10 @@ function getQuery() {
     const name = wildSearch.value[i].name
     const comp = wildSearch.value[i].comparator + ':'
     const value = wildSearch.value[i].value
+    if (name && comp === 'exist:') {
+      args.push(name + '=exist:')
+      continue
+    }
     if (name && value) {
       if (value.toString().indexOf(':') >= 0){
         displayError('Invalid search character ":" in ' + value)
@@ -274,29 +392,9 @@ function getQuery() {
   return args.join('&')
 }
 
-function changed() {
-  for (let i = 0; i < wildSearch.value.length; i++) {
-    let name = wildSearch.value[i].name
-    if (!name) {
-      wildSearch.value[i].items = []
-      continue
-    }
-    if (name in itemsFor.value) {
-      wildSearch.value[i].items = itemsFor.value[name]
-      continue
-    }
-    const url = config.rootAPI(decodeURIComponent(selectedServer.value))
-    fetch(url + '/metadata/' + name)
-      .then((response: any) => {
-        wildSearch.value[i].items = response.data
-        itemsFor.value[name] = response.data
-      })
-      .catch(function (error) {
-        status.value.show = true
-        status.value.text = error
-        status.value.type = 'error'
-      })
-  }
+// "exist" takes no value: clear the value box
+function onComparator(item: SearchEntry) {
+  if (item.comparator === 'exist') item.value = null
 }
 
 function displayError(message: string) {
@@ -337,7 +435,7 @@ function displayError(message: string) {
               {{ item.display }}
             </p>
           </template>
-          <span>{{ quantitiesName(item.display) }}</span>
+          <span>{{ fieldTooltip(item) }}</span>
         </v-tooltip>
       </v-col>
       <v-col cols="2" class="p-0" style="padding-right: 0">
@@ -345,8 +443,9 @@ function displayError(message: string) {
           dense
           filled
           hide-details
-          :items="item.display === 'alias/uuid' || item.display === 'code name' ? string_comparators : comparators"
+          :items="item.type === 'number' ? comparators : string_comparators"
           v-model="item.comparator"
+          @update:model-value="item.autoComparator = false; onComparator(item)"
           @mouseover="item.hover = true"
           @mouseleave="item.hover = false"
           item-title="title"
@@ -373,7 +472,8 @@ function displayError(message: string) {
           dense
           filled
           hide-details
-          :loading="!itemsFor[item.name]"
+          :disabled="item.comparator === 'exist'"
+          :loading="!itemsFor[item.name] && item.comparator !== 'exist'"
         ></v-combobox>
       </v-col>
     </v-row>
@@ -390,7 +490,7 @@ function displayError(message: string) {
           filled
           no-data-text="No metadata available with given input"
           :loading="isLoading"
-          @change="changed"
+          @update:model-value="keyPicked(item)"
           hide-details
           style="white-space: nowrap;"
         >
@@ -405,8 +505,9 @@ function displayError(message: string) {
           @mouseleave="item.hover = false"
           item-title="title"
           item-value="value"
-          :items="comparators"
+          :items="item.type === 'text' ? string_comparators : comparators"
           v-model="item.comparator"
+          @update:model-value="onComparator(item)"
           style="font-size: 0.7em"
         >
         <template v-slot:selection="{ item }">
@@ -425,10 +526,11 @@ function displayError(message: string) {
         <v-combobox
           clearable
           v-model="item.value"
-          :items="item.items"
+          :items="itemsFor[item.name] ?? []"
           dense
           filled
           hide-details
+          :disabled="item.comparator === 'exist'"
         ></v-combobox>
       </v-col>
       <v-col cols="1">

@@ -19,5 +19,7 @@ services:
       - "${DASHBOARD_PORT:-80}:80"
     volumes:
       - ./docker/nginx/templates:/etc/nginx/templates
+      # Site settings (runtime-config.local.js), served at /dashboard/runtime-config.local.js
+      - ${DASHBOARD_SITE_CONFIG_DIR:-./docker/site-config}:/etc/simdb-dashboard-local:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"

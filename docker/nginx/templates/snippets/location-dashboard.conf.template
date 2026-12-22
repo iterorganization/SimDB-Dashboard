@@ -27,3 +27,19 @@ location = /dashboard/runtime-config.js {
     sub_filter 'API_HOST' '${API_HOST}';
     sub_filter 'API_PORT' '${API_PORT}';
 }
+
+# Site settings applied over runtime-config.js (e.g. searchFields), from a
+# directory mounted by docker compose (/etc/simdb-dashboard for systemd), so
+# package upgrades do not overwrite them. Without the file: an empty script.
+location = /dashboard/runtime-config.local.js {
+    default_type application/javascript;
+    add_header Cache-Control "no-cache, no-store, must-revalidate";
+    root /etc/simdb-dashboard-local;
+    try_files /runtime-config.local.js @runtime_config_local_empty;
+}
+
+location @runtime_config_local_empty {
+    default_type application/javascript;
+    add_header Cache-Control "no-cache, no-store, must-revalidate";
+    return 200 "// No site settings (runtime-config.local.js)\n";
+}

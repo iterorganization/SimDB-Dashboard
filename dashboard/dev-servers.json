@@ -18,9 +18,13 @@
       "enabled": false
     },
     "itpa": {
-      "url": "http://10.154.72.16:5000",
+      "url": "https://itpea-db.iter.org/scenarios/api",
       "label": "ITPA",
-      "description": "ITPA server (no login)"
+      "description": "ITPA server",
+      "firewall": {
+        "type": "basic",
+        "userAgent": "it_script_basic"
+      }
     },
     "iter": {
       "url": "https://simdb.iter.org/scenarios/api",

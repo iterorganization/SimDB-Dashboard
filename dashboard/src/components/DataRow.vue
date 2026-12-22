@@ -85,7 +85,8 @@ async function fetchData() {
       try {
         error = (await resp.json())?.error
       } catch { /* non-JSON body */ }
-      // the server has no /data endpoint
+      // 404 without an error body: the server has no /data endpoint -> not an error, fall back
+      // 404 with an error body (e.g. "has no IMAS output files") -> thrown below and shown as an error
       if (resp.status === 404 && !error) {
         fetchedValue.value = isNumpyMetadataArray()
           ? { field: { name: props.meta_name, units: '', data: props.value }, coordinates: [] }
@@ -159,7 +160,11 @@ function processValue(value: any) {
     return 'No data available.'
   }
   
+  // lists as plain text
+  if (Array.isArray(value)) return value.join(', ')
+
   if (value && typeof value === 'object' && 'min' in value && 'max' in value) {
+    if (value.min === value.max) return `${value.min}`
     return `Range: [${value.min}, ${value.max}]`
   }
   
@@ -193,6 +198,11 @@ function isRangeValue(): boolean {
     'min' in props.value &&
     'max' in props.value
   )
+}
+
+/** Range with min == max: one value, nothing to plot */
+function isSingleValueRange(): boolean {
+  return isRangeValue() && (props.value as RangeValue).min === (props.value as RangeValue).max
 }
 
 function isXML() {
@@ -243,6 +253,50 @@ function getHex(value: number | string | NumpyValue | UUIDValue | RangeValue | u
   return (value && typeof value === 'object' && 'hex' in value) ? value.hex : '';
 }
 
+// Keep the current server in links to other simulations
+function serverQuery(): string {
+  return props.server ? '?server=' + encodeURIComponent(props.server) : ''
+}
+
+// replaces / replaced_by refer to another simulation, by alias or by UUID
+// (string or {_type: 'uuid.UUID', hex}). It may not exist on this server.
+const SIMULATION_REFS = ['replaces', 'replaced_by']
+
+type SimulationRef = { state: 'checking' | 'found' | 'missing'; text: string; href?: string }
+const simulationRef = ref<SimulationRef | null>(null)
+
+function isSimulationRef(): boolean {
+  return SIMULATION_REFS.includes(props.meta_name) && refId() !== ''
+}
+
+function refId(): string {
+  if (isUUID()) return getHex(props.value)
+  return typeof props.value === 'string' ? props.value.trim() : ''
+}
+
+// Look the simulation up: link it by alias (UUID if it has none) only if it exists
+async function resolveSimulationRef() {
+  const id = refId()
+  simulationRef.value = { state: 'checking', text: id }
+  if (!props.server) return
+  try {
+    const url = config.rootAPI(decodeURIComponent(props.server)) + '/simulation/' + encodeURIComponent(id)
+    const resp = await fetch(url)
+    if (id !== refId()) return // value changed meanwhile
+    if (!resp.ok) {
+      simulationRef.value = { state: 'missing', text: id }
+      return
+    }
+    const data = await resp.json()
+    const alias: string | null = data?.alias || null
+    const hex: string = getHex(data?.uuid) || id.replace(/-/g, '')
+    const path = alias ? '/alias/' + encodeURIComponent(alias) : '/uuid/' + hex
+    simulationRef.value = { state: 'found', text: alias ?? hex, href: '/' + config.prefix + path + serverQuery() }
+  } catch {
+    simulationRef.value = { state: 'missing', text: id }
+  }
+}
+
 function handleRemove() {
   emit('remove', props.index)
 }
@@ -251,7 +305,10 @@ watch(
   [() => props.value, () => props.simId, () => props.server, () => props.meta_name],
   () => {
     fetchedValue.value = null
-    if (isArray()) fetchData()
+    fetchError.value = null
+    if (isArray() && !isSingleValueRange()) fetchData()
+    simulationRef.value = null
+    if (isSimulationRef()) resolveSimulationRef()
   },
   { immediate: true }
 )
@@ -275,8 +332,17 @@ watch(
           <!-- only render text for range values; numpy arrays are shown via the plot below -->
           <span v-if="isRangeValue()" style="white-space: pre-wrap">{{ processValue(value) }}</span>
         </template>
+        <template v-else-if="isSimulationRef() && simulationRef">
+          <a v-if="simulationRef.state === 'found'" :href="simulationRef.href" :title="'Open simulation ' + simulationRef.text">{{
+            simulationRef.text
+          }}</a>
+          <span v-else-if="simulationRef.state === 'missing'" title="This simulation is not available on this server">
+            {{ simulationRef.text }} <span class="text-medium-emphasis">(not available)</span>
+          </span>
+          <span v-else>{{ simulationRef.text }}</span>
+        </template>
         <template v-else-if="isUUID()">
-          <a :href="'/' + config.prefix + '/uuid/' + getHex(value) + '?server=' + encodeURIComponent(server ?? '')" :title="getHex(value)">{{ getHex(value) }}</a>
+          <a :href="'/' + config.prefix + '/uuid/' + getHex(value) + serverQuery()" :title="getHex(value)">{{ getHex(value) }}</a>
         </template>
         <template v-else-if="isShortString()">
           <a :href="'/' + config.prefix + '/?__server=' + server + '&' + meta_name + '=eq:' + value">{{

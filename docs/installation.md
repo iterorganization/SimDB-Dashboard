@@ -84,6 +84,7 @@ sudo make systemd-start
 - `API_HOST`: SimDB backend host (default `host.docker.internal`).
 - `API_PORT`: SimDB backend port (default `5000`).
 - `SIMDB_SERVER_URL`: browser-side API base path (default `/scenarios/api`).
+- `DASHBOARD_SITE_CONFIG_DIR`: directory with `runtime-config.local.js`, the site settings such as search filters (default `/etc/simdb-dashboard`; see [Site settings](#site-settings-runtime-configlocaljs)).
 
 See `scripts/simdb-dashboard.env.example` and `scripts/simdb-dashboard.service`
 for the same defaults and where they are consumed.
@@ -187,6 +188,7 @@ Notes:
 - The SimDB proxy location sets `client_max_body_size 2M;` and `client_body_buffer_size 2M;` to avoid request-body failures (HTTP 413) for
     larger payloads. If your traffic requires larger uploads, increase both values in `docker/nginx/templates/snippets/location-simdb_proxy.conf.template`.
 - SimDB API version: the dashboard uses SimDB API `v1.2`, so it also works with older SimDB servers. Only the IMAS value plots on the simulation page use `/v1.3/simulation/<id>/data`; on servers without it, arrays stored in the metadata are still plotted.
+- Search page filters, simulation page fields and other site settings: see [Site settings (runtime-config.local.js)](#site-settings-runtime-configlocaljs).
 - Use `PUBLIC_SIMDB_URL` or edit `docker/nginx/templates/snippets/runtime-config-template.js` for adjusting the simdb server:
 
 ```sh
@@ -207,6 +209,71 @@ DASHBOARD_PORT=8081 make shell     # open sh inside running dashboard container
 DASHBOARD_PORT=8081 USE_HTTPS=1 make logs-f  # follow HTTPS compose logs
 DASHBOARD_PORT=8081 USE_HTTPS=1 make shell   # open sh inside HTTPS container
 ```
+
+## Site settings (runtime-config.local.js)
+
+Site settings such as the search page filters go in `runtime-config.local.js`. The dashboard loads it after `runtime-config.js` and applies it over it. The file is kept outside the installed package, so `make systemd-install` and image upgrades do not overwrite it (they do overwrite `runtime-config-template.js`).
+
+| Installation | File to create | Server key (see `serverConfig` below) |
+|---|---|---|
+| systemd (`make systemd-install`) | `/etc/simdb-dashboard/runtime-config.local.js` | `SIMDB_SERVER_URL`, default `/scenarios/api` |
+| `make up` (compose) | `docker/site-config/runtime-config.local.js` | `SIMDB_SERVER_URL`, default `/scenarios/api` |
+| `make dev` (Vite) | `dashboard/runtime-config.local.js` | `/simdb/<name>` from `dev-servers.json` |
+
+Start from the example, installed next to the env file (in the repository: `docker/site-config/runtime-config.local.js.example`):
+
+```sh
+sudo cp /etc/simdb-dashboard/runtime-config.local.js.example /etc/simdb-dashboard/runtime-config.local.js
+sudo vim /etc/simdb-dashboard/runtime-config.local.js
+```
+
+```js
+window.__SIMDB_RUNTIME_CONFIG_LOCAL__ = {
+  // Search page filters, for all servers
+  searchFields: [
+    { key: 'alias', label: 'alias/uuid' },
+    { key: 'code.name', label: 'code name' },
+    'machine',
+    { key: 'global_quantities.ip.value', label: 'ip', type: 'number' },
+    { key: 'description', label: 'description' },
+  ],
+  // Simulation page: metadata keys shown by default, and sections below them
+  displayFields: ['description', 'code.name', 'machine', 'global_quantities.ip.value'],
+  displaySections: ['inputs', 'outputs'],
+  // Optional, per server: replaces the list above for that server only
+  serverConfig: {
+    '/scenarios/api': { searchFields: ['alias', 'machine', 'h_mode'] },
+  },
+};
+```
+
+- Changes apply when the page is reloaded: no restart needed. nginx serves the file with `Cache-Control: no-cache`.
+- Any `runtime-config.js` setting can be set here. `serverConfig` is merged per server, so you only write the settings you change.
+- The directory is mounted read-only into the container at `/etc/simdb-dashboard-local`. Set `DASHBOARD_SITE_CONFIG_DIR` in the env file to use another directory. Without the file, an empty script is served.
+- Non-compose (static) installations: edit `runtime-config.local.js` next to `index.html` (empty by default; replaced when you copy a new build).
+
+### Search page filters (`searchFields`)
+
+Each entry is a metadata key (e.g. `'machine'`) or an object `{ key, label, type, suggestions }`:
+
+- `label`: text shown in the form (default: the key), e.g. `{ key: 'global_quantities.ip.value', label: 'ip' }`. Hovering over the label shows the key.
+- `type` (optional): `'text'` (comparators eq/ne/in/ni/exist, preselected "in" = contains) or `'number'` (adds gt/ge/lt/le and agt/age/alt/ale, preselected "eq"). Without `type`, the field takes the type the SimDB server reports in `/metadata` (`string` → text; `number` and `Range` → number), else `'text'`. Set it for keys the server does not type (older or SQLite servers, keys with mixed types). Filters added with "+" use the server type only; keys with an unknown or mixed type show all comparators and preselect "eq".
+- `suggestions`: offer the existing values of the key in the combo box (default `true` for text fields except `alias` and `description`). A key the server does not know just gets no suggestions.
+- The key `alias` also accepts a UUID. Without `searchFields`, the form shows alias/uuid, code name, ip, b0, power_additional and description.
+- Metadata keys differ between SimDB servers: when the dashboard lists several servers, use `serverConfig['<server>'].searchFields` for keys that only one server has.
+
+### Simulation page (`displayFields`, `displaySections`)
+
+- `displayFields`: metadata keys shown by default in the metadata table (e.g. `'global_quantities.ip.value'`), or `'all'`. Keys without a value show "No data available.". The "Show all metadata" switch on the page shows every key: the `displayFields` first, then the others A-Z. With `'all'`, the switch starts on, and switching it off shows the built-in list. Omit to use the built-in list (`defaultDisplayFields` in `dashboard/src/config.ts`).
+- `displaySections`: sections shown below the metadata, any of `'inputs'`, `'outputs'`, `'related'` (parent and child simulations). Default: all three; `[]` shows the metadata only.
+
+### Checking the settings
+
+1. Open `https://<host>/dashboard/runtime-config.local.js`: it should show your file, not `// No site settings`.
+2. Reload the search page: the form shows your filters, in your order and with your labels. Open a simulation: the metadata table shows your `displayFields`, and only your `displaySections` below it.
+3. Browser console (F12):
+    - an invalid list (unknown `type`, missing `key`, a key listed twice) stops the dashboard with `Invalid runtime configuration: "searchFields" ...`;
+    - a configured `type` that differs from the server's logs `searchFields: "<key>" is configured as <type>, the server reports <type>`.
 
 ## Static artifact installation (non-Compose nginx deployments)
 

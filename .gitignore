@@ -11,3 +11,6 @@ scripts/certs/*.csr
 scripts/certs/*.srl
 scripts/certs/san.cnf
 dist/
+# Site settings tried locally (docker/site-config/*.example are the templates).
+docker/site-config/runtime-config.local.js
+dashboard/runtime-config.local.js

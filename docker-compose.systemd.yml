@@ -22,6 +22,10 @@ services:
     # container_name to be unique, so use it to ensure a fixed name and no flexible per-port naming.
     container_name: ${SYSTEMD_CONTAINER_NAME:-simdb-dashboard-systemd}
     image: ${SIMDB_DASHBOARD_IMAGE:-ghcr.io/iterorganization/simdb-dashboard}:${SIMDB_DASHBOARD_TAG:-latest}
+    volumes:
+      # Site settings next to the env file, not overwritten by upgrades:
+      # /etc/simdb-dashboard/runtime-config.local.js
+      - ${DASHBOARD_SITE_CONFIG_DIR:-/etc/simdb-dashboard}:/etc/simdb-dashboard-local:ro
     logging:
       driver: journald
       options:

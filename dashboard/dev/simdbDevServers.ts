@@ -364,6 +364,16 @@ export function simdbDevServers(root: string): Plugin {
           return
         }
 
+        // Site settings to try locally (not in git): same file format as in
+        // production, server names are the proxy paths, e.g. '/simdb/iter'.
+        if (url.pathname === '/runtime-config.local.js' || url.pathname === '/dashboard/runtime-config.local.js') {
+          const file = resolve(root, 'runtime-config.local.js')
+          res.setHeader('Content-Type', 'application/javascript')
+          res.setHeader('Cache-Control', 'no-store')
+          res.end(existsSync(file) ? readFileSync(file, 'utf8') : '// No dashboard/runtime-config.local.js\n')
+          return
+        }
+
         // Store the token as a cookie, then redirect without it: the dashboard
         // would otherwise treat the query parameter as a search filter.
         if (url.searchParams.has(TOKEN_PARAM)) {

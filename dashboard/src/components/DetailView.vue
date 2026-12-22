@@ -5,9 +5,10 @@ import DataRow from './DataRow.vue'
 import AuthDialog from './AuthDialog.vue'
 import RowAdder from './RowAdder.vue'
 
-const _showAllFields =
-  typeof config.displayFields === 'string' && new String(config.displayFields).toLowerCase() === 'all'
-const _displayFields = _showAllFields ? [] : [...config.displayFields]
+// displayFields 'all' starts with "Show all metadata" on; switching it off shows the built-in list
+const _showAllFields = config.displayFields === 'all'
+const configuredFields: string[] = _showAllFields ? config.defaultDisplayFields : config.displayFields
+const sections: string[] = config.displaySections
 
 type UUID = { hex: string }
 
@@ -15,7 +16,7 @@ const selectedServer = ref('')
 const dialog = ref(false)
 const displayHeaders = ref(config.displayHeaders)
 const showAllFields = ref(_showAllFields)
-const displayItems = ref(_displayFields)
+const displayItems = ref<string[]>([...configuredFields])
 const uuid = ref<UUID | undefined>()
 const alias = ref<string | undefined>()
 const items = ref<Data[]>([])
@@ -27,6 +28,10 @@ const uploadDate = ref('')
 const uploadInfo = ref('')
 const token = ref('')
 const authentication = ref('')
+const deprecated = ref(false)
+const replacedBy = ref<string | null>(null)
+const replacementAlias = ref<string | null>(null)
+let fetchArgs: { headers: { [key: string]: any } } = { headers: {} }
 
 onMounted(() => {
   const tokens = window.location.pathname.split('/')
@@ -97,7 +102,7 @@ function getValue(name: string) {
     return uploadInfo.value + ', ' + new Date(uploadDate.value).toUTCString()
   } else {
     let found: any = items.value
-      ? items.value.find((el: any) => el.element.toLowerCase() === name)
+      ? items.value.find((el: any) => el.element.toLowerCase() === name.toLowerCase())
       : false
     return found ? found.value : null
   }
@@ -113,15 +118,27 @@ function removeRow() {
   displayItems.value.pop()
 }
 
-function removeSelectedRow(index: number) {
-  if (index >= 0 && index < displayItems.value.length) {
-    displayItems.value.splice(index, 1)
-  }
+function removeItem(name: string) {
+  displayItems.value = displayItems.value.filter((el: string) => el !== name)
 }
 
 function resetRows() {
-  displayItems.value = showAllFields.value ? [] : [...config.displayFields]
+  displayItems.value = [...configuredFields]
 }
+
+// Every metadata key of the simulation, for "Show all metadata": the summary
+// fields it has first (configured order), then the other keys A-Z
+const allFields = computed(() => {
+  const keys = items.value.map((el: Data) => el.element)
+  const lower = (k: string) => k.toLowerCase()
+  const summary = configuredFields
+    .map((f) => keys.find((k) => lower(k) === lower(f)))
+    .filter((k): k is string => k !== undefined)
+  const rest = keys
+    .filter((k) => !summary.includes(k))
+    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+  return [...summary, ...rest]
+})
 
 // Add this computed property to extract unique metadata elements excluding displayed items
 const metadataElements = computed(() => {
@@ -158,6 +175,7 @@ function setItems(username: string, password: string) {
       }
     }
   }
+  fetchArgs = args
   const url = config.rootAPI(decodeURIComponent(selectedServer.value))
   let sim_id = uuid.value ? uuid.value.hex : alias.value
   fetch(url + '/simulation/' + sim_id, args)
@@ -171,9 +189,7 @@ function setItems(username: string, password: string) {
       parents.value = data.parents
       children.value = data.children
       uploadDate.value = data.datetime
-      if (showAllFields.value) {
-        displayItems.value = data.metadata.map((el: any) => el.element)
-      }
+      loadReplacement(data.metadata ?? [])
     })
     .catch(function (error) {
       status.value.show = true
@@ -181,6 +197,32 @@ function setItems(username: string, password: string) {
       status.value.type = 'error'
     })
 }
+
+// A deprecated simulation links to its replacement. On upload with
+// "replaces: <id>", the SimDB server marks the old simulation "deprecated"
+// and sets "replaced_by: <new uuid>" on it.
+async function loadReplacement(metadata: Data[]) {
+  const meta = (key: string) => metadata.find((m) => m.element === key)?.value ?? null
+  const status = meta('status')
+  deprecated.value = String(status?.value ?? status ?? '').toLowerCase() === 'deprecated'
+  replacedBy.value = null
+  replacementAlias.value = null
+  const value = meta('replaced_by')
+  if (!deprecated.value || !value) return
+  // "0ffb586e-de92-…", "0ffb586ede92…" or {hex: "…"}
+  replacedBy.value = String(value?.hex ?? value).replace(/-/g, '')
+  try {
+    const url = config.rootAPI(decodeURIComponent(selectedServer.value))
+    const resp = await fetch(url + '/simulation/' + encodeURIComponent(replacedBy.value), fetchArgs)
+    if (resp.ok) replacementAlias.value = (await resp.json())?.alias ?? null
+  } catch {
+    // keep the uuid as label
+  }
+}
+
+const replacementHref = computed(
+  () => '/' + config.prefix + '/uuid/' + replacedBy.value + '?server=' + encodeURIComponent(selectedServer.value)
+)
 
 function updateAuth() {
   status.value.show = false
@@ -293,6 +335,12 @@ function sortOutputs(key: string) {
   ></AuthDialog>
 
   <v-container fluid class="pa-5">
+    <v-alert v-if="deprecated" type="warning" variant="tonal" density="compact" class="mb-3">
+      This simulation is deprecated.
+      <template v-if="replacedBy">
+        Replaced by <a :href="replacementHref">{{ replacementAlias || replacedBy }}</a>.
+      </template>
+    </v-alert>
     <v-row v-for="item in displayHeaders" :key="item.label" dense>
       <v-col cols="2" class="text-h7">{{ item.label }}</v-col>
       <v-col cols="10" class="text-h7">{{ getValue(item.value) }}</v-col>
@@ -303,7 +351,18 @@ function sortOutputs(key: string) {
     </v-row>
     <v-row>
       <v-col>
-        <span class="text-h7">Metadata</span>
+        <div class="d-flex align-center">
+          <span class="text-h7">Metadata</span>
+          <v-spacer></v-spacer>
+          <v-switch
+            v-model="showAllFields"
+            label="Show all metadata"
+            color="primary"
+            density="compact"
+            hide-details
+            class="flex-grow-0"
+          ></v-switch>
+        </div>
         <v-table>
           <thead>
             <tr>
@@ -313,17 +372,17 @@ function sortOutputs(key: string) {
           </thead>
           <tbody>
             <DataRow
-              v-for="(name, index) in displayItems"
-              :key="index"
-              :name="name === 'code.name' ? 'code name': name === 'description' ? 'description' : name === 'ids_properties.creation_date' ? 'creation date' : name === 'uploaded_by' ? 'uploaded by' : name"
+              v-for="(name, index) in showAllFields ? allFields : displayItems"
+              :key="name"
+              :name="name"
               :value="getValue(name)"
               :index="index"
               :data="items"
               :server="selectedServer"
               :meta_name="name"
               :simId="uuid?.hex"
-              :showRemoveButton="true"
-              @remove="removeSelectedRow"
+              :showRemoveButton="!showAllFields"
+              @remove="removeItem(name)"
             >
             </DataRow>
           </tbody>
@@ -340,7 +399,7 @@ function sortOutputs(key: string) {
         </v-table>
       </v-col>
     </v-row>
-    <v-row>
+    <v-row v-if="sections.includes('inputs')">
       <v-col>
         <div class="d-flex align-center justify-space-between">
           <span
@@ -379,7 +438,7 @@ function sortOutputs(key: string) {
         </v-table>
       </v-col>
     </v-row>
-    <v-row>
+    <v-row v-if="sections.includes('outputs')">
       <v-col>
         <div class="d-flex align-center justify-space-between">
           <span
@@ -419,7 +478,7 @@ function sortOutputs(key: string) {
       </v-col>
     </v-row>
     
-    <v-row>
+    <v-row v-if="sections.includes('related')">
       <v-col>
         <div class="d-flex align-center justify-space-between">
           <span

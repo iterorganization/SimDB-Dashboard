@@ -266,6 +266,9 @@ systemd-install: systemd-installdirs
 		install -m 644 simdb-dashboard.env.example simdb-dashboard.env || \
 		true
 	install -m 644 \
+		docker/site-config/runtime-config.local.js.example \
+		$(DESTDIR)/$(package_etcdir)/runtime-config.local.js.example
+	install -m 644 \
 		scripts/simdb-dashboard.service \
 		$(DESTDIR)/$(systemd_unitdir)/simdb-dashboard.service
 
