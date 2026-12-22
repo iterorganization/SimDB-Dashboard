@@ -6,10 +6,14 @@ g.__SIMDB_RUNTIME_CONFIG__ = {
   servers: ['/a', '/b'],
   defaultServer: '/a',
   serverConfig: { '/a': { requiresAuth: false, label: 'A' }, '/b': { requiresAuth: true } },
-  searchFields: ['alias']
+  searchFields: ['alias'],
+  displayFields: ['description'],
+  displaySections: ['inputs', 'outputs', 'related']
 }
 g.__SIMDB_RUNTIME_CONFIG_LOCAL__ = {
   searchFields: ['alias', 'machine'],
+  displayFields: ['machine', 'global_quantities.ip.value'],
+  displaySections: ['inputs'],
   serverConfig: { '/b': { searchFields: [{ key: 'h_mode', label: 'H-mode' }] } }
 }
 
@@ -29,6 +33,11 @@ describe('site settings (runtime-config.local.js)', () => {
     ])
     expect(mod.config.serverConfig['/b'].requiresAuth).toBe(true)
     expect(mod.config.serverLabel('/a')).toBe('A')
+  })
+
+  it('replace the simulation page settings (displayFields, displaySections)', () => {
+    expect(mod.config.displayFields).toEqual(['machine', 'global_quantities.ip.value'])
+    expect(mod.config.displaySections).toEqual(['inputs'])
   })
 })
 

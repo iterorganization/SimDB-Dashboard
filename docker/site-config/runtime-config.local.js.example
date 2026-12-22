@@ -19,6 +19,14 @@ window.__SIMDB_RUNTIME_CONFIG_LOCAL__ = {
     { key: 'description', label: 'description' },
   ],
 
+  // Simulation page: metadata keys shown by default, or 'all' (switch "Show all
+  // metadata" on). Omit to use the built-in list (src/config.ts).
+  // displayFields: ['description', 'code.name', 'machine', 'global_quantities.ip.value'],
+
+  // Simulation page: sections below the metadata, any of 'inputs', 'outputs',
+  // 'related' (parent/child simulations). Default: all three; [] = metadata only.
+  // displaySections: ['inputs', 'outputs', 'related'],
+
   // Optional: settings of one server (key = server URL as in runtime-config.js,
   // SIMDB_SERVER_URL, default '/scenarios/api'). Its searchFields replace the list above.
   // serverConfig: {

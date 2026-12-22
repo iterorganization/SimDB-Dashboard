@@ -188,10 +188,7 @@ Notes:
 - The SimDB proxy location sets `client_max_body_size 2M;` and `client_body_buffer_size 2M;` to avoid request-body failures (HTTP 413) for
     larger payloads. If your traffic requires larger uploads, increase both values in `docker/nginx/templates/snippets/location-simdb_proxy.conf.template`.
 - SimDB API version: the dashboard uses SimDB API `v1.2`, so it also works with older SimDB servers. Only the IMAS value plots on the simulation page use `/v1.3/simulation/<id>/data`; on servers without it, arrays stored in the metadata are still plotted.
-- Search page filters and other site settings: see [Site settings (runtime-config.local.js)](#site-settings-runtime-configlocaljs).
-- Simulation page settings, best set in [`runtime-config.local.js`](#site-settings-runtime-configlocaljs) (any `runtime-config.js` setting works there):
-    - `displayFields`: metadata keys shown by default (e.g. `'global_quantities.ip.value'`), or `'all'`. The "Show all metadata" switch on the page shows every key; it starts on with `'all'`.
-    - `displaySections`: sections shown below the metadata, any of `'inputs'`, `'outputs'`, `'related'` (parent and child simulations). Default: all three; `[]` shows the metadata only.
+- Search page filters, simulation page fields and other site settings: see [Site settings (runtime-config.local.js)](#site-settings-runtime-configlocaljs).
 - Use `PUBLIC_SIMDB_URL` or edit `docker/nginx/templates/snippets/runtime-config-template.js` for adjusting the simdb server:
 
 ```sh
@@ -240,6 +237,9 @@ window.__SIMDB_RUNTIME_CONFIG_LOCAL__ = {
     { key: 'global_quantities.ip.value', label: 'ip', type: 'number' },
     { key: 'description', label: 'description' },
   ],
+  // Simulation page: metadata keys shown by default, and sections below them
+  displayFields: ['description', 'code.name', 'machine', 'global_quantities.ip.value'],
+  displaySections: ['inputs', 'outputs'],
   // Optional, per server: replaces the list above for that server only
   serverConfig: {
     '/scenarios/api': { searchFields: ['alias', 'machine', 'h_mode'] },
@@ -262,10 +262,15 @@ Each entry is a metadata key (e.g. `'machine'`) or an object `{ key, label, type
 - The key `alias` also accepts a UUID. Without `searchFields`, the form shows alias/uuid, code name, ip, b0, power_additional and description.
 - Metadata keys differ between SimDB servers: when the dashboard lists several servers, use `serverConfig['<server>'].searchFields` for keys that only one server has.
 
+### Simulation page (`displayFields`, `displaySections`)
+
+- `displayFields`: metadata keys shown by default in the metadata table (e.g. `'global_quantities.ip.value'`), or `'all'`. Keys without a value show "No data available.". The "Show all metadata" switch on the page shows every key: the `displayFields` first, then the others A-Z. With `'all'`, the switch starts on, and switching it off shows the built-in list. Omit to use the built-in list (`defaultDisplayFields` in `dashboard/src/config.ts`).
+- `displaySections`: sections shown below the metadata, any of `'inputs'`, `'outputs'`, `'related'` (parent and child simulations). Default: all three; `[]` shows the metadata only.
+
 ### Checking the settings
 
 1. Open `https://<host>/dashboard/runtime-config.local.js`: it should show your file, not `// No site settings`.
-2. Reload the search page: the form shows your filters, in your order and with your labels.
+2. Reload the search page: the form shows your filters, in your order and with your labels. Open a simulation: the metadata table shows your `displayFields`, and only your `displaySections` below it.
 3. Browser console (F12):
     - an invalid list (unknown `type`, missing `key`, a key listed twice) stops the dashboard with `Invalid runtime configuration: "searchFields" ...`;
     - a configured `type` that differs from the server's logs `searchFields: "<key>" is configured as <type>, the server reports <type>`.
