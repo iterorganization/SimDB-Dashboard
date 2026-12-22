@@ -202,6 +202,22 @@ function clearSearch() {
 function keyPicked(item: SearchEntry) {
   item.type = item.name ? keyTypes.get(item.name) : undefined
   item.comparator = defaultComparator(item.type)
+  loadFilterSuggestions(item)
+}
+
+// "+" filter: suggestions as for configured fields (text keys, not alias/description)
+function loadFilterSuggestions(item: SearchEntry) {
+  const name = item.name
+  if (!name || name in itemsFor.value) return
+  if (!wantsSuggestions(name, undefined, item.type ?? 'text')) {
+    itemsFor.value[name] = []
+    return
+  }
+  loadKeySuggestions(serverAPI(), name)
+}
+
+function serverAPI(): string {
+  return config.rootAPI(decodeURIComponent(selectedServer.value))
 }
 
 // Resolve the type of each configured field once the server types are known:
@@ -239,32 +255,40 @@ function useServerFields(server: string) {
 function setItems() {
   status.value.show = false
   useServerFields(selectedServer.value)
-  const url = config.rootAPI(decodeURIComponent(selectedServer.value))
+  // Suggestions are per server
+  itemsFor.value = {}
+  const url = serverAPI()
   // The field types (and so the suggestions) depend on /metadata
   loadMetadataKeys(url).finally(() => {
     applyFieldTypes()
     loadSuggestions(url)
+    for (const item of wildSearch.value) loadFilterSuggestions(item)
   })
 }
 
 function loadSuggestions(url: string) {
   for (const field of searchFields.value) {
-    const name = field.name
-    if (!field.suggestions) {
-      itemsFor.value[name] = []
-      continue
+    if (field.suggestions) {
+      loadKeySuggestions(url, field.name)
+    } else {
+      itemsFor.value[field.name] = []
     }
-    // Suggestions are optional: a key unknown to this server just gives none
-    fetch(url + '/metadata/' + name)
-      .then((response) => (response.ok ? response.json() : []))
-      .then((data) => {
-        itemsFor.value[name] = Array.isArray(data) ? data : []
-      })
-      .catch((error) => {
-        console.warn('No suggestions for ' + name + ':', error)
-        itemsFor.value[name] = []
-      })
   }
+}
+
+// Existing values of a key, from /metadata/<key>. Suggestions are optional:
+// a key unknown to this server just gives none.
+function loadKeySuggestions(url: string, name: string) {
+  fetch(url + '/metadata/' + name)
+    .then((response) => (response.ok ? response.json() : []))
+    .then((data) => {
+      // Ignore answers from a server that is no longer selected
+      if (url === serverAPI()) itemsFor.value[name] = Array.isArray(data) ? data : []
+    })
+    .catch((error) => {
+      console.warn('No suggestions for ' + name + ':', error)
+      if (url === serverAPI()) itemsFor.value[name] = []
+    })
 }
 
 // Metadata keys for the "+" filters, and the type of each key
@@ -368,31 +392,6 @@ function getQuery() {
   return args.join('&')
 }
 
-function changed() {
-  for (let i = 0; i < wildSearch.value.length; i++) {
-    let name = wildSearch.value[i].name
-    if (!name) {
-      wildSearch.value[i].items = []
-      continue
-    }
-    if (name in itemsFor.value) {
-      wildSearch.value[i].items = itemsFor.value[name]
-      continue
-    }
-    const url = config.rootAPI(decodeURIComponent(selectedServer.value))
-    fetch(url + '/metadata/' + name)
-      .then((response: any) => {
-        wildSearch.value[i].items = response.data
-        itemsFor.value[name] = response.data
-      })
-      .catch(function (error) {
-        status.value.show = true
-        status.value.text = error
-        status.value.type = 'error'
-      })
-  }
-}
-
 // "exist" takes no value: clear the value box
 function onComparator(item: SearchEntry) {
   if (item.comparator === 'exist') item.value = null
@@ -491,7 +490,6 @@ function displayError(message: string) {
           filled
           no-data-text="No metadata available with given input"
           :loading="isLoading"
-          @change="changed"
           @update:model-value="keyPicked(item)"
           hide-details
           style="white-space: nowrap;"
@@ -528,7 +526,7 @@ function displayError(message: string) {
         <v-combobox
           clearable
           v-model="item.value"
-          :items="item.items"
+          :items="itemsFor[item.name] ?? []"
           dense
           filled
           hide-details

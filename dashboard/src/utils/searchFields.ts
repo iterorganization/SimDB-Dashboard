@@ -14,7 +14,7 @@ export type SearchField = {
   /** Text shown in the search form (defaults to the key) */
   label: string
   /**
-   * 'text' offers eq/ne/in/ni, 'number' also the ordering and range comparators.
+   * 'text' offers eq/ne/in/ni/exist, 'number' also the ordering and range comparators.
    * Unset: the type reported by the server, see resolveFieldType.
    */
   type?: SearchFieldType
