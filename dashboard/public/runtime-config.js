@@ -9,5 +9,13 @@ window.__SIMDB_RUNTIME_CONFIG__ = {
   defaultServer: dashboard_internal,
   serverConfig: {
     [dashboard_internal]: { requiresAuth: false },
-  }
+  },
+  // Optional: filters on the search page. Omit to use the built-in list (src/utils/searchFields.ts).
+  // An entry is a metadata key, or { key, label?, type?: 'text' | 'number', suggestions?: boolean }.
+  // searchFields: [
+  //   { key: 'alias', label: 'alias/uuid' },
+  //   { key: 'code.name', label: 'code name' },
+  //   'machine',
+  //   { key: 'global_quantities.ip.value', label: 'ip', type: 'number' },
+  // ],
 };

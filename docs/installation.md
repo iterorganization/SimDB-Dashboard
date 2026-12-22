@@ -187,6 +187,11 @@ Notes:
 - The SimDB proxy location sets `client_max_body_size 2M;` and `client_body_buffer_size 2M;` to avoid request-body failures (HTTP 413) for
     larger payloads. If your traffic requires larger uploads, increase both values in `docker/nginx/templates/snippets/location-simdb_proxy.conf.template`.
 - SimDB API version: the dashboard uses SimDB API `v1.2`, so it also works with older SimDB servers. Only the IMAS value plots on the simulation page use `/v1.3/simulation/<id>/data`; on servers without it, arrays stored in the metadata are still plotted.
+- Search page filters: set `searchFields` in `docker/nginx/templates/snippets/runtime-config-template.js`. Each entry is a metadata key (e.g. `'machine'`) or an object `{ key, label, type, suggestions }`:
+    - `label`: text shown in the form (default: the key), e.g. `{ key: 'global_quantities.ip.value', label: 'ip' }`.
+    - `type` (optional): `'text'` (comparators eq/ne/in/ni, preselected "in" = contains) or `'number'` (adds gt/ge/lt/le and agt/age/alt/ale, preselected "eq"). Without `type`, the field takes the type the SimDB server reports in `/metadata` (`string` → text; `number` and `Range` → number), else `'text'`. Set it for keys the server does not type (older or SQLite servers, keys with mixed types); a configured type that differs from the server's is logged in the browser console. Filters added with "+" use the server type only; keys with an unknown or mixed type show all comparators and preselect "eq".
+    - `suggestions`: offer the existing values of the key in the combo box (default `true` for text fields except `alias` and `description`).
+    - The key `alias` also accepts a UUID. Without `searchFields`, the form shows alias/uuid, code name, ip, b0, power_additional and description.
 - Use `PUBLIC_SIMDB_URL` or edit `docker/nginx/templates/snippets/runtime-config-template.js` for adjusting the simdb server:
 
 ```sh
