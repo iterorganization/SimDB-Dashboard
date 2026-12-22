@@ -9,6 +9,8 @@ window.__SIMDB_RUNTIME_CONFIG__ = {
     'SIMDB_SERVER_URL': { requiresAuth: false }
   },
   // Optional: filters on the search page. Omit to use the built-in list (src/utils/searchFields.ts).
+  // For a site, set them in runtime-config.local.js instead: upgrades overwrite this file
+  // (docs/installation.md#site-settings-runtime-configlocaljs).
   // An entry is a metadata key, or { key, label?, type?: 'text' | 'number', suggestions?: boolean }.
   // searchFields: [
   //   { key: 'alias', label: 'alias/uuid' },

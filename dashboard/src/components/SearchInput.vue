@@ -33,8 +33,9 @@ type SearchEntry = {
 const servers = config.servers
 const serverItems = servers.map((s: string) => ({ title: config.serverLabel(s), value: s }))
 
-const searchFields = ref<SearchEntry[]>(
-  (config.searchFields as SearchField[]).map((field) => {
+// Form fields of a server (serverConfig[server].searchFields, else searchFields)
+function makeSearchEntries(server: string): SearchEntry[] {
+  return (config.searchFieldsFor(server) as SearchField[]).map((field) => {
     // Until the server types are loaded (see applyFieldTypes)
     const type = resolveFieldType(field.type, undefined)
     return {
@@ -51,7 +52,11 @@ const searchFields = ref<SearchEntry[]>(
       autoComparator: true
     }
   })
-)
+}
+
+const searchFields = ref<SearchEntry[]>(makeSearchEntries(config.defaultServer))
+// Server whose field list searchFields shows
+let fieldsServer = config.defaultServer
 
 const comparators = [
   {value:'eq',title:"Equal to"},
@@ -218,8 +223,22 @@ function applyFieldTypes() {
   }
 }
 
+// Another server can have its own field list: switch to it, keeping what was
+// typed in fields that both lists have
+function useServerFields(server: string) {
+  if (server === fieldsServer) return
+  fieldsServer = server
+  const previous = new Map(searchFields.value.map((entry) => [entry.name, entry]))
+  searchFields.value = makeSearchEntries(server).map((entry) => {
+    const old = previous.get(entry.name)
+    if (!old) return entry
+    return { ...entry, value: old.value, comparator: old.comparator, autoComparator: old.autoComparator }
+  })
+}
+
 function setItems() {
   status.value.show = false
+  useServerFields(selectedServer.value)
   const url = config.rootAPI(decodeURIComponent(selectedServer.value))
   // The field types (and so the suggestions) depend on /metadata
   loadMetadataKeys(url).finally(() => {

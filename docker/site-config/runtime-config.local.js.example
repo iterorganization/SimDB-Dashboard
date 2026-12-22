@@ -1,0 +1,30 @@
+// SimDB Dashboard site settings, applied over runtime-config.js.
+//
+// Copy to runtime-config.local.js in the same directory and edit:
+//   systemd install:  /etc/simdb-dashboard/runtime-config.local.js
+//   make up:          docker/site-config/runtime-config.local.js
+//   make dev:         dashboard/runtime-config.local.js (servers are '/simdb/<name>')
+// Package upgrades do not overwrite this file. Changes apply on page reload,
+// no restart needed. Check: open /dashboard/runtime-config.local.js.
+// See docs/installation.md#site-settings-runtime-configlocaljs.
+
+window.__SIMDB_RUNTIME_CONFIG_LOCAL__ = {
+  // Filters on the search page, for all servers. Omit to use the built-in list.
+  // An entry is a metadata key, or { key, label?, type?: 'text' | 'number', suggestions?: boolean }.
+  searchFields: [
+    { key: 'alias', label: 'alias/uuid' },
+    { key: 'code.name', label: 'code name' },
+    'machine',
+    { key: 'global_quantities.ip.value', label: 'ip', type: 'number' },
+    { key: 'description', label: 'description' },
+  ],
+
+  // Optional: settings of one server (key = server URL as in runtime-config.js,
+  // SIMDB_SERVER_URL, default '/scenarios/api'). Its searchFields replace the list above.
+  // serverConfig: {
+  //   '/scenarios/api': {
+  //     label: 'ITER',
+  //     searchFields: ['alias', 'machine', 'h_mode'],
+  //   },
+  // },
+};
