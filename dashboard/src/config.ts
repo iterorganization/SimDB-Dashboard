@@ -16,7 +16,14 @@ type RuntimeConfig = {
   defaultServer: string
   /** Front-page search filters; see utils/searchFields.ts */
   searchFields?: SearchFieldConfig[]
+  /** Metadata keys shown by default on a simulation page, or 'all' */
+  displayFields?: string[] | 'all'
+  /** Sections shown below the metadata on a simulation page */
+  displaySections?: DisplaySection[]
 }
+
+export type DisplaySection = 'inputs' | 'outputs' | 'related'
+const SECTIONS: DisplaySection[] = ['inputs', 'outputs', 'related']
 
 /** Site settings from runtime-config.local.js: any RuntimeConfig setting, all optional. */
 type LocalRuntimeConfig = Partial<Omit<RuntimeConfig, 'serverConfig'>> & {
@@ -66,6 +73,22 @@ if (typeof runtimeConfig.defaultServer !== 'string' || runtimeConfig.defaultServ
   throw new Error('Invalid runtime configuration: "defaultServer" must be a non-empty string.')
 }
 
+const fields = runtimeConfig.displayFields
+if (
+  fields !== undefined &&
+  fields !== 'all' &&
+  !(Array.isArray(fields) && fields.every((f) => typeof f === 'string'))
+) {
+  throw new Error('Invalid runtime configuration: "displayFields" must be a list of metadata keys or \'all\'.')
+}
+
+const sections = runtimeConfig.displaySections
+if (sections !== undefined && !(Array.isArray(sections) && sections.every((s) => SECTIONS.includes(s)))) {
+  throw new Error(
+    'Invalid runtime configuration: "displaySections" must be a list of ' + SECTIONS.map((s) => `'${s}'`).join(', ') + '.'
+  )
+}
+
 const servers = runtimeConfig.servers
 const serverConfig = runtimeConfig.serverConfig
 const defaultServer = runtimeConfig.defaultServer
@@ -81,6 +104,33 @@ for (const [server, settings] of Object.entries(serverConfig)) {
     throw new Error(`${(err as Error).message} (serverConfig["${server}"])`)
   }
 }
+
+// Used when runtime-config.js has no displayFields; rows without a value show "No data available."
+const defaultDisplayFields = [
+  'description',
+  'code.name',
+  'status',
+  'machine',
+  'pulse',
+  'global_quantities.ip.value',
+  'global_quantities.b0.value',
+  'global_quantities.h_mode.value',
+  'line_average.n_e.value',
+  'local.magnetic_axis.n_e.value',
+  'local.separatrix.n_e.value',
+  'line_average.zeff.value',
+  'local.magnetic_axis.zeff.value',
+  'local.separatrix.zeff.value',
+  'volume_average.meff_hydrogenic.value',
+  'heating_current_drive.power_additional.value',
+  'heating_current_drive.power_ec.value',
+  'heating_current_drive.power_ic.value',
+  'heating_current_drive.power_nbi.value',
+  'heating_current_drive.power_lh.value',
+  'global_quantities.power_loss.value',
+  'ids',
+  'ids_properties.creation_date'
+]
 
 const config: Readonly<{ [key: string]: any }> = {
   api_version: '1.2',
@@ -99,14 +149,10 @@ const config: Readonly<{ [key: string]: any }> = {
     { label: 'Alias', value: 'alias' },
     { label: 'Upload Info', value: 'upload_info' },
   ],
-  // displayFields: 'all',
-  displayFields: [    
-    'code.name',
-    'ids',
-    'description',
-    'status',
-    'ids_properties.creation_date'
-  ],
+  displayFields: fields ?? defaultDisplayFields,
+  // List used when "Show all metadata" is switched off and displayFields is 'all'
+  defaultDisplayFields,
+  displaySections: sections ?? SECTIONS,
   prefix: 'dashboard',
   searchOutputColumns: ['alias/UUID', 'status', 'Upload Date'],
   rootURL: function (server: string) {

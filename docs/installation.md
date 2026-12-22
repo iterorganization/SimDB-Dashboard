@@ -189,6 +189,9 @@ Notes:
     larger payloads. If your traffic requires larger uploads, increase both values in `docker/nginx/templates/snippets/location-simdb_proxy.conf.template`.
 - SimDB API version: the dashboard uses SimDB API `v1.2`, so it also works with older SimDB servers. Only the IMAS value plots on the simulation page use `/v1.3/simulation/<id>/data`; on servers without it, arrays stored in the metadata are still plotted.
 - Search page filters and other site settings: see [Site settings (runtime-config.local.js)](#site-settings-runtime-configlocaljs).
+- Simulation page settings, best set in [`runtime-config.local.js`](#site-settings-runtime-configlocaljs) (any `runtime-config.js` setting works there):
+    - `displayFields`: metadata keys shown by default (e.g. `'global_quantities.ip.value'`), or `'all'`. The "Show all metadata" switch on the page shows every key; it starts on with `'all'`.
+    - `displaySections`: sections shown below the metadata, any of `'inputs'`, `'outputs'`, `'related'` (parent and child simulations). Default: all three; `[]` shows the metadata only.
 - Use `PUBLIC_SIMDB_URL` or edit `docker/nginx/templates/snippets/runtime-config-template.js` for adjusting the simdb server:
 
 ```sh
